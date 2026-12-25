@@ -83,6 +83,8 @@ Rust behavior so it survives the deletion of `rust-old/`.
 | Keyring per-element validation | **matched**: whole file | ADR-0011 |
 | A file named `.json` loaded as a key file | **matched**: skipped | ADR-0013 §7 |
 | 1 MiB key-file / ratings-file read cap | **kept**, failing closed | ADR-0013 §1, §7 |
+| Raw control characters, text that is not UTF-8 and `-0` decoded | **matched** v1.6.0: refused, and text that is not UTF-8 enters neither a store nor a bundle that mela packs | ADR-0020 |
+| A single byte that is not zero after a bundle's gzip stream was ignored | **stricter** since v1.6.0: refused, as `gzip -d` refuses it (cyrius 6.7.24's sankoch) | ADR-0019 §1 |
 | Transparency hash preimage ambiguity | **fixed** v1.4.0: hash v2 for new entries; v1 (the Rust-shaped preimage) still verifies | ADR-0013 §8, ADR-0015 |
 | `RatingFilter` / `DisplayBackend` codecs | not ported (no consumer) | Coverage, below |
 

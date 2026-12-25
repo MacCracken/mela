@@ -127,6 +127,39 @@ fn fuzz_tar() {
     return 0;
 }
 
+# v1.6.0 (ADR-0019): the gzip layer the sweeps above step around. Every byte of a
+# compressed bundle takes the eight boundary values, and the bundle is cut at
+# every length; the reader must survive each, and one it accepts (a changed
+# timestamp or OS byte in the gzip header) must read as the undamaged bundle.
+fn fuzz_gzip(): i64 {
+    var m = str_from("{\"name\":\"x\",\"version\":\"1.0.0\"}");
+    var es = vec_new();
+    vec_push(es, tentry_new(str_from("manifest.json"), str_data(m), str_len(m)));
+    vec_push(es, tentry_new(str_from("bin/app"), str_data(m), str_len(m)));
+    var gz = _gzip_str(_tar_build(es));
+    var n = str_len(gz);
+    var buf = alloc(n);
+    var taken = 0;
+    var pos = 0;
+    while (pos < n) {
+        var k = 0;
+        while (k < 8) {
+            memcpy(buf, str_data(gz), n);
+            store8(buf + pos, _fz_val(k));
+            var got = agpkg_read_entry(buf, n, str_from("manifest.json"));
+            if (got != 0) {
+                taken = taken + 1;
+                if (str_eq(got, m) == 0) { println("fuzz_gzip: a damaged bundle reads differently"); return 1; }
+            }
+            k = k + 1;
+        }
+        if (agpkg_inspect_bytes(str_data(gz), pos) != 0) { println("fuzz_gzip: a bundle cut short is accepted"); return 1; }
+        pos = pos + 1;
+    }
+    if (taken == 0) { println("fuzz_gzip: nothing was accepted, not even the gzip header's free bytes"); return 1; }
+    return 0;
+}
+
 # v1.3.0 (ADR-0014): the same sweep over an archive that uses every long-name
 # form: a PAX `x` record, a GNU `L` entry and a ustar prefix. Every byte of the
 # first 4,608 (five headers, the PAX records and the long name) takes the eight
@@ -197,7 +230,7 @@ fn _fz_ckpt_use(cp): i64 {
 # What the log's signature vouches for: the checkpoint without its cosignatures.
 fn _fz_signed(cp): Str {
     return ckpt_to_json(_ckpt_new(ckpt_origin(cp), ckpt_size(cp), ckpt_head(cp), ckpt_timestamp(cp),
-      ckpt_key_id(cp), _ckpt_sig(cp)));
+        ckpt_key_id(cp), _ckpt_sig(cp)));
 }
 
 # v1.5.2 (ADR-0018): every byte of a real, cosigned checkpoint's JSON takes the
@@ -251,6 +284,7 @@ fn _fz_rep(n, ch): Str {
 fn main() {
     alloc_init();
     fuzz_tar();
+    if (fuzz_gzip() != 0) { return 1; }
     if (fuzz_tar_ext() != 0) { return 1; }
     if (fuzz_ckpt() != 0) { return 1; }
     # Smoke inputs (the fuzzer replaces these with mutations): valid, partial,
@@ -272,4 +306,4 @@ fn main() {
 }
 
 var r = main();
-syscall(60, r);
+syscall(SYS_EXIT, r);

@@ -1,6 +1,7 @@
 # 0014 — Large bundles, part one: long names, file modes and size limits
 
-**Status**: Accepted
+**Status**: Accepted · §1 (the 16 MiB ceiling and the one inflate per install) and §5 (streaming)
+amended by [ADR-0019](0019-streamed-bundles.md) (v1.6.0)
 **Date**: 2026-10-28 (v1.3.0)
 
 ## Context

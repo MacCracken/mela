@@ -51,9 +51,10 @@ fn _tc_fetch(base, name, version, dest, n) {
 }
 
 fn _tc_publish(base, bundle_path) {
-    var buf = alloc(AGPKG_BUF_MAXLEN);
-    var bn = file_read_all(bundle_path, buf, AGPKG_BUF_MAXLEN);
-    if (bn <= 0) { return 1; }
+    var bn = 0;
+    var buf = file_read_whole_max(bundle_path, AGPKG_MAX_PACKAGE_SIZE, &bn);
+    if (buf == 0) { return 1; }
+    if (bn == 0) { return 1; }
     var sig = alloc(64);
     memset(sig, 171, 64);    # 0xAB x 64: the server checks it arrives as hex
     var c = registry_client_new(str_from(base), str_from("/tmp/mela-transport-check-cache"));
@@ -77,4 +78,4 @@ fn main() {
 }
 
 var r = main();
-syscall(60, r);
+syscall(SYS_EXIT, r);

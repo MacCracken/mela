@@ -1,6 +1,7 @@
 # Benchmarks — Cyrius port vs Rust
 
-> Captured at **v1.1.0** (2026-10-14, cyrius 6.7.9). Harness: [`tests/mela.bcyr`](../tests/mela.bcyr).
+> Captured at **v1.1.0** (2026-10-14, cyrius 6.7.9), with a comparison of v1.5.2 and v1.6.0
+> (2026-12-24, cyrius 6.7.24) below. Harness: [`tests/mela.bcyr`](../tests/mela.bcyr).
 > Numbers, not adjectives — per the roadmap release-run gate.
 
 ## Method
@@ -53,7 +54,42 @@ is the path to watch.)
   assembly field arithmetic, so it is far slower than a tuned native library.
   This is a `sigil` optimisation opportunity, not a mela one; for the
   marketplace's once-per-install verification it is acceptable, and it is the
-  obvious first target if signature throughput ever matters.
+  obvious first target if signature throughput ever matters. (sigil has since
+  made it about six times faster: see the next section.)
+
+## v1.5.2 against v1.6.0
+
+Each side is built with its own toolchain: v1.5.2 with cyrius 6.7.18, v1.6.0 with 6.7.24. Captured
+2026-12-24 on the development host in alternating runs, eight of each. The host was heavily loaded
+(load average about 60 on 16 threads), so averages mostly show the load. The table gives the
+**fastest window** of the eight runs; it does not compare with the averages above and below.
+
+| Hot path            | v1.5.2 | v1.6.0 | Ratio |
+|---------------------|-------:|-------:|------:|
+| `registry_get`      | 138 ns | 84 ns | 0.61 |
+| `manifest_validate` | 362 ns | 257 ns | 0.71 |
+| `sha256_hash`       | 1,428 ns | 674 ns | 0.47 |
+| `agpkg_inspect`     | 124,200 ns | 47,038 ns | 0.38 |
+| `ed25519_verify`    | 8,694,000 ns | 1,429,000 ns | 0.16 |
+
+`agpkg_inspect` is the one row that mela's own change touches (ADR-0019: no 16 MiB buffer per call).
+The other four are the compiler, the stdlib and sigil.
+
+Whole bundles, from a program that packs a Flutter build directory and reads the bundle back. The
+engine is the first 15 MB of a real shared library. Five alternating runs of each: the lowest CPU
+time, and the lowest and highest peak of resident memory over them.
+
+| 15 MB engine | v1.5.2 CPU | v1.6.0 CPU | v1.5.2 memory | v1.6.0 memory |
+|--------------|-----------:|-----------:|--------------:|--------------:|
+| pack         | 2.03 s | 0.66 s | 34 – 36 MB | 11 MB |
+| inspect      | 0.63 s | 0.10 s | 22 MB | 11 MB |
+| extract      | 0.63 s | 0.21 s | 22 – 26 MB | 11 MB |
+
+v1.6.0 extracts with two inflates where v1.5.2 used one. With both sources built by cyrius 6.7.24,
+extracting takes 0.22 s of CPU instead of 0.11 s, and inspecting the same.
+
+With a 100 MB engine (a 27 MB bundle), which v1.5.2 refuses to pack, v1.6.0 takes 4.8 s of CPU to
+pack, 0.75 s to inspect and 1.5 s to extract, and peaks at 29 MB of memory.
 
 ## Rust comparison
 
@@ -81,12 +117,13 @@ How the Rust side was built and measured:
   batch sizes and rounds, with `std::hint::black_box` around inputs and results.
 - **`agpkg_inspect`** gunzips and lists the identical 416-byte bundle the Cyrius bench inspects,
   with the `flate2` and `tar` crates the Rust original packed with. Rust had no inspect function of
-  its own. mela's inspector also decompresses into an 8 MiB working buffer on every call, where the
-  Rust crates stream; the wide spread on the Cyrius row (min 73.5 µs, max 149.7 µs) comes from that.
-  (The buffer is 16 MiB since v1.3.0, sankoch's gzip ceiling; these figures predate that.)
-- **`ed25519_verify`** is `ed25519-dalek` against sigil. The gap is the one *Reading the numbers*
-  above describes: a portable, constant-time, pure-Cyrius implementation with no assembly field
-  arithmetic, against a tuned native library.
+  its own. mela's inspector then also decompressed into an 8 MiB working buffer on every call, where
+  the Rust crates stream; the wide spread on the Cyrius row (min 73.5 µs, max 149.7 µs) comes from
+  that. (Since v1.6.0 mela streams too; these figures predate that.)
+- **`ed25519_verify`** is `ed25519-dalek` against the sigil of the day. The gap is the one *Reading
+  the numbers* above describes: a portable, constant-time, pure-Cyrius implementation with no
+  assembly field arithmetic, against a tuned native library. sigil's verify is about six times
+  faster since v1.6.0; the Rust side has not been measured again.
 
 ## Caveats
 

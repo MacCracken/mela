@@ -173,11 +173,13 @@ fn _registry_index_path(r): Str {
 }
 
 # Save the index to <root>/index.json, creating the root and its parents (Rust
-# create_dir_all). Returns bytes written, or a negative error. Mirrors Rust
-# `save_index`.
+# create_dir_all). Returns bytes written, or a negative error. A record with text
+# that is not UTF-8 is one: the loader would refuse the file, so the index on
+# disk is left as it was (ADR-0020). Mirrors Rust `save_index`.
 fn registry_save_index(r): i64 {
     xmkdir_p(str_data(str_clone(registry_root(r))), REG_DIR_MODE);   # ok if it exists
     var js = registry_index_to_json(registry_index(r));
+    if (_utf8_ok(js) == 0) { return 0 - 1; }
     return file_write_all(str_data(_registry_index_path(r)), str_data(js), str_len(js));
 }
 

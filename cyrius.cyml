@@ -4,7 +4,7 @@ version = "${file:VERSION}"
 description = "mela — the app & agent marketplace for AGNOS: signed, integrity-checked, transparency-logged discovery and distribution"
 license = "GPL-3.0-only"
 language = "cyrius"
-cyrius = "6.7.18"
+cyrius = "6.7.24"
 
 [build]
 entry = "src/main.cyr"
@@ -36,7 +36,7 @@ stdlib = [
     "http", "tls", "ws",
     "sigil", "sankoch", "sandhi",
     "unicode/_decode", "unicode/casefold", "unicode/_casefold_data",
-    "unicode/categories", "unicode/_categories_data",
+    "unicode/categories", "unicode/_categories_data", "unicode/utf8",
 ]
 
 # Test / bench / fuzz compiles only (cyrius 6.7.6): kept out of the production
@@ -46,5 +46,5 @@ stdlib = ["assert", "bench"]
 
 [deps.agnostik]
 git = "https://github.com/MacCracken/agnostik.git"
-tag = "2.0.0"
+tag = "2.0.1"
 modules = ["dist/agnostik.cyr"]

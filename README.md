@@ -11,7 +11,7 @@ a package manager's convenience with a supply-chain auditor's guarantees.
   v1.1.6; [`docs/development/rust-parity.md`](docs/development/rust-parity.md) records what it specified)
 - **License**: GPL-3.0-only
 - **Genesis repo**: [agnosticos](https://github.com/MacCracken/agnosticos)
-- **Status**: **v1.0.0** (released) — binary **and** library (`dist/mela.cyr`) — see [`docs/development/state.md`](docs/development/state.md)
+- **Status**: released (v1.0.0, 2026-06-18; now v1.6.0) — binary **and** library (`dist/mela.cyr`) — see [`docs/development/state.md`](docs/development/state.md)
 
 > **v1.0 — released.** All 9 Rust modules are ported to Cyrius (the 6208-line
 > Rust implementation was the **parity oracle** until v1.1.6, when it was retired; its tests and
@@ -19,7 +19,7 @@ a package manager's convenience with a supply-chain auditor's guarantees.
 > [`docs/development/rust-parity.md`](docs/development/rust-parity.md)). The end-to-end publish→verify→install flow is wired with **both trust gates
 > enforced**, a pre-release [security audit](docs/audit/) + [threat model](docs/development/threat-model.md)
 > are in place, and the public API is frozen ([`docs/api/`](docs/api/)). The trust properties below
-> are **shipped and tested** (492 parity tests), not aspirations.
+> are **shipped and tested** (1551 assertions at v1.6.0), not aspirations.
 > [`docs/development/state.md`](docs/development/state.md) tracks live status.
 
 ## Why Mela
@@ -56,7 +56,8 @@ Cyrius under `src/`:
 | `flutter_packaging` / `flutter_agpkg` | Flutter app → `.agnos-agent` build + gzip/ustar archive | ✅ `src/flutter_{packaging,agpkg}.cyr` (sankoch) |
 | *(wiring)* `pipeline` | End-to-end publish→sign→log→verify→install, both gates enforced | ✅ `src/pipeline.cyr` |
 
-All 9 Rust modules ported; **492 parity tests** green, every external-data parser fuzzed. See
+All 9 Rust modules ported; the parity suite is green (1551 assertions at v1.6.0) and every
+external-data parser is fuzzed. See
 [`docs/api/`](docs/api/) for the frozen public surface and
 [`docs/benchmarks-rust-v-cyrius.md`](docs/benchmarks-rust-v-cyrius.md) for hot-path numbers.
 
@@ -71,7 +72,8 @@ git = "https://github.com/MacCracken/mela.git"
 modules = ["dist/mela.cyr"]
 # plus mela's own deps:
 [deps.agnostik]   # dist/agnostik.cyr, tag 2.0.0 or later (mela ≥ 1.2.0 uses its 2.x accessor names)
-# and the stdlib leaves in dist/mela.deps (sigil, sankoch, sandhi, fs, thread_local, syscalls)
+# cyrius 6.7.23 or later (mela ≥ 1.6.0 uses its sankoch and includes its unicode modules)
+# and the stdlib leaves in dist/mela.deps (sigil, sankoch, sandhi, fs, freelist, thread_local, syscalls, unicode)
 ```
 
 ```cyrius

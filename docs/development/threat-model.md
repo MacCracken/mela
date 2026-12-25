@@ -6,11 +6,11 @@
 > control holds each boundary. Pairs with the dated audits in
 > [`../audit/`](../audit/).
 >
-> **Current as of v1.5.2 (2026-10-28).** The v0.9.0 audit's follow-ups are closed: on-disk
+> **Current as of v1.6.0 (2026-12-24).** The v0.9.0 audit's follow-ups are closed: on-disk
 > extraction and live transport shipped in v0.9.2, extraction is confined since v1.4.0, and an
 > upgrade keeps its publisher key since v1.5.1. Since v1.5.2 a key counts only under the `key_id` it
-> derives, and the log has signed checkpoints, witnesses and consistency proofs. The open items are
-> restated under *Known gaps*.
+> derives, and the log has signed checkpoints, witnesses and consistency proofs. Since v1.6.0 bundles
+> are streamed under mela's own size limits. The open items are restated under *Known gaps*.
 
 ## Assets
 
@@ -81,7 +81,7 @@ sandbox profile's concern, not the installer's).
 | B2 | unsigned / signature-stripped | **gate 1** — install refuses a bundle whose publisher `key_id` is absent from the keyring or whose signature fails |
 | B2 | signature malleability | `sigil` enforces RFC 8032 §5.1.7 (`S < L`) + canonical encoding, and rejects small-order keys; mela requires a 64-byte signature |
 | B2 | oversized bundle | `AGPKG_MAX_PACKAGE_SIZE` (100 MiB) refused before anything is read; downloads stream to disk under the same cap (ADR-0012, ADR-0014) |
-| B2 | decompression bomb | inflate stops at 16 MiB (sankoch's gzip ceiling, `AGPKG_BUF_MAXLEN`); fails closed past it |
+| B2 | decompression bomb | the tar is inflated as a stream, never held whole, and stops at 512 MiB (`AGPKG_UNPACKED_MAX`) or 32,768 headers (`AGPKG_ENTRIES_MAX`); fails closed past either (ADR-0019). This bounds memory and disk, not CPU time: see *Known gaps* |
 | B2 | crafted archive structure | the whole archive is validated before any write: checksums, strict octal fields, bounds, duplicate names, malformed long-name / PAX records (ADR-0011, ADR-0014) |
 | B2 | zip-slip via names | non-regular entries and absolute / `..` / trailing-`/` names are skipped, judged on the full name (ustar prefix, GNU `L`, PAX `path`) |
 | B2 | disk exhaustion | the storage quota is checked on the bundle size and the extracted size before anything is written (ADR-0014) |
@@ -102,13 +102,13 @@ sandbox profile's concern, not the installer's).
 - `pipeline_install` — the single choke point, in order (`src/pipeline.cyr`, ADR-0009, ADR-0012,
   ADR-0014, ADR-0015):
   1. size cap;
-  2. one inflate, with the whole archive validated;
+  2. a first inflate that validates the whole archive and keeps only its manifest and entry list;
   3. manifest;
   4. **gate 1** (signature);
   5. **gate 2** (digest);
   6. key continuity;
   7. manifest validation and the quota, on both sizes;
-  8. confined extraction;
+  8. confined extraction, from a second inflate;
   9. record and save.
 
   Any failure installs nothing. A fresh install's partial directory is removed, but a symlink
@@ -146,12 +146,20 @@ sandbox profile's concern, not the installer's).
   - `expected_hash` = `""` skips the comparison (the digest is still recorded).
   - A digest supplied by the same server as the bundle protects transport integrity, not
     authenticity; authenticity is gate 1's job.
+- **`pipeline_install` does not read the sandbox profile.** A bundle whose `sandbox.json` is missing
+  or does not decode installs, and `pipeline_extract_sandbox` returns 0 for it. A consumer that asks
+  the user before an install has to treat that 0 as "does not say", not as "asks for nothing".
+  Since v1.6.0 mela's own packers make no such bundle (ADR-0020).
 - **The archive is parsed before the signature is checked.** The publisher's `key_id` is read from
   `manifest.json` inside the bundle, so the gunzip and the tar walk run on unauthenticated bytes.
-  The controls are a strict, fuzzed parser and the 16 MiB / 100 MiB bounds. A detached,
-  signed manifest would remove the exposure.
-- **Large bundles hold the whole tar in memory.** That is bounded at 16 MiB today. Streaming, and
-  bundles over 16 MiB, wait on sankoch (filed upstream; the roadmap tracks it).
+  The controls are a strict, fuzzed parser and the bounds on the bundle (100 MiB), its tar
+  (512 MiB) and its headers (32,768).
+  - **They do not bound CPU time well.** A bundle with 100 MB of a real library costs 0.75 s of CPU
+    to read. One of 100 MiB made of 9.3 million empty deflate blocks costs 104 s, and cost 168 s in
+    v1.5.2 (ADR-0019 §2). A service that reads bundles from strangers has to limit the time itself.
+  - A detached, signed manifest would remove the exposure.
+- **A packed or downloaded bundle is held in memory**, up to 100 MiB: `pipeline_install` takes it as
+  bytes, and sankoch's encoder writes to one buffer. Its tar is not (v1.6.0, ADR-0019).
 - **agnos confinement is path-based.** agnos has no `openat` family, so its build checks each
   component and then opens it, which leaves a window for a concurrent swap. agnos runtime
   correctness is unvalidated in general (roadmap: targets beyond x86_64 Linux).
@@ -159,5 +167,5 @@ sandbox profile's concern, not the installer's).
   (v1.5.2), but which keys belong in the keyring is the operator's call. Validity windows trust the
   caller's `now`. The provenance guide covers both:
   [`../guides/keyring-provenance.md`](../guides/keyring-provenance.md).
-- **`ed25519_verify` costs about 5 ms.** That is fine per install, but a DoS factor for any bulk,
-  server-side verify. It is a `sigil` optimisation.
+- **`ed25519_verify` costs about 1.4 ms** since v1.6.0, with cyrius 6.7.24's sigil. That is fine per
+  install, but a DoS factor for any bulk, server-side verify.

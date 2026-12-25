@@ -28,7 +28,8 @@
   serde rules: a required field missing or of the wrong type, an optional field present with the
   wrong type, a negative value in an unsigned field, or an unknown enum name returns `0`. Absent
   optional fields take their default. Timestamps are integers in every mela format. The
-  per-decoder field table is in ADR-0013.
+  per-decoder field table is in ADR-0013. Since v1.6.0 a raw control character in a string, text
+  that is not UTF-8 and `-0` for an integer return `0` too (ADR-0020).
 - **Text is Unicode-aware (v1.1.5, ADR-0013):** case-insensitive comparisons lowercase with
   Unicode simple case mapping; `sanitize_filename` keeps letters and digits in any script.
 - **Field accessors** follow `<type>_<field>(ptr)` and are not all listed individually below;
@@ -114,8 +115,9 @@ Public modules (all under `src/`, wired by `src/main.cyr`):
 ## transparency — `src/transparency.cyr`
 
 - `tlog_new(): log`.
-- `tlog_append(log, package, version, key_id, content_hash, signature_hash: Str, timestamp): LogEntry*`
-  — chains `previous_hash`, stamps `sequence`, computes `entry_hash`.
+- `tlog_append(log, package, version, key_id, content_hash, signature_hash: Str, timestamp): LogEntry*|0`
+  — chains `previous_hash`, stamps `sequence`, computes `entry_hash`. *v1.6.0 (ADR-0020):* `0`, with
+  nothing appended, for text that is not UTF-8; it always returned an entry before.
 - `tlog_verify_chain(log): i64` — `1` iff every entry self-verifies, links, and is correctly
   sequenced.
 - `tlog_find(log, package, version): entry|0`; `tlog_entries_for_package(log, package): Vec`;
@@ -186,7 +188,9 @@ Public modules (all under `src/`, wired by `src/main.cyr`):
 - `registry_verify_package(keyring, key_id, content, content_len, sig, sig_len, now): i64`
   — the trust gate (current-key lookup → decode → `trust_verify`). Since v1.5.2 (ADR-0017) the
   lookup takes the first version valid at `now` whose `key_id` derives from its key.
-- Persistence: `registry_save_index(reg): bytes|<0` (creates parent dirs) /
+- Persistence: `registry_save_index(reg): bytes|<0` (creates parent dirs; negative, with the file
+  left as it was, if a record holds text that is not UTF-8, its install directory included,
+  v1.6.0) /
   `registry_load_index(reg): 1|0|-1` (loaded / no index / unloadable);
   `registry_index_to_json` / `registry_index_from_json_into`.
 
@@ -227,7 +231,8 @@ Public modules (all under `src/`, wired by `src/main.cyr`):
   `RC_DOWNLOAD_MAX_BYTES` (100 MiB).
 - Every request: connect/read timeouts of `REQUEST_TIMEOUT_SECS`, an overall deadline of
   `REQUEST_TIMEOUT_SECS` (API) or `DOWNLOAD_TIMEOUT_SECS` (download, publish), redirects followed
-  up to `RC_MAX_HOPS`, `User-Agent: agnos-marketplace/<MELA_VERSION>` (v1.1.3).
+  up to `RC_MAX_HOPS`, `User-Agent: agnos-marketplace/<MELA_VERSION>` (v1.1.3). Each hop gets the
+  deadline anew. Since v1.6.0 (sandhi 1.14) it also covers the DNS lookup and the TLS handshake.
 - Constants: `DEFAULT_REGISTRY_URL`, `REQUEST_TIMEOUT_SECS`, `DOWNLOAD_TIMEOUT_SECS`,
   `RC_MAX_HOPS`, `RC_DOWNLOAD_MAX_BYTES`, `MELA_VERSION`.
 
@@ -250,7 +255,8 @@ Public modules (all under `src/`, wired by `src/main.cyr`):
 - Constants: `MAX_REVIEW_LENGTH` `MIN_SCORE` `MAX_SCORE`.
 - `rstore_new(): store`.
 - `rstore_add_rating(store, agent_id, package_name, score, has_review, review, version_reviewed, created_at): Rating*|0`
-  — validates + dedups (one rating per agent per package, latest wins).
+  — validates + dedups (one rating per agent per package, latest wins). *v1.6.0 (ADR-0020):* `0`
+  for text that is not UTF-8 too.
 - `rstore_get_ratings(store, filter): Vec` (newest first); `filter_new()` + `filter_set_min_score`
   / `_set_package` / `_set_agent` / `_set_from` / `_set_until`.
 - `rstore_get_stats(store, package: Str): RatingStats*|0` — `stats_average_score` is an f64
@@ -285,10 +291,14 @@ Public modules (all under `src/`, wired by `src/main.cyr`):
   (`sbprofile_landlock_paths` / `sbprofile_seccomp_mode` / `sbprofile_network`,
   `sbprofile_to_json` / `from_json`).
 - Archive (gzip + ustar): `pack_flutter_app(build_dir, config, output_dir: Str): path|0` — walks
-  `flutter_assets/` recursively (symlinks skipped); 0 if any file cannot be read in full or is over
-  `AGPKG_BUF_MAXLEN`, an entry name cannot be stored (over 256 bytes, or not splittable into the
-  ustar prefix and name fields), or the archive would not fit the reader (v1.1.3, ADR-0012). A
-  source file with an execute bit is packed 0755, the rest 0644 (v1.3.0, ADR-0014);
+  `flutter_assets/` recursively (symlinks skipped); 0 if any file cannot be read in full or changes
+  size while it is packed, an entry name cannot be stored (over 256 bytes, or not splittable into
+  the ustar prefix and name fields), or the reader would refuse the result (v1.1.3, ADR-0012):
+  a bundle over `AGPKG_MAX_PACKAGE_SIZE`, a tar over `AGPKG_UNPACKED_MAX`, more than
+  `AGPKG_ENTRIES_MAX` entries, or a manifest or sandbox profile that could not be read back, for
+  example because a text is not UTF-8 *(v1.6.0, ADR-0020)*. It does not validate the manifest: see
+  `manifest_validate`. A source file with an execute bit is packed 0755, the rest 0644
+  (v1.3.0, ADR-0014). *v1.6.0 (ADR-0019):* files are read in pieces, so one over 16 MiB packs;
   `agpkg_inspect(path: Str): Vec<name>|0`; `agpkg_inspect_bytes(data, len): Vec|0`;
   `agpkg_payload_size(data, len): bytes|-1` *(added v1.1.5)* — what the bundle extracts to;
   `agpkg_read_entry(data, len, name: Str): content|0`. The reader skips symlink/hardlink and
@@ -307,18 +317,32 @@ Public modules (all under `src/`, wired by `src/main.cyr`):
   symlink at or below the destination, a non-directory on a directory's path, or a directory /
   device / symlink where a file goes. An existing regular file is unlinked and recreated
   (`O_EXCL`), never written into. Directories it creates are 0755.
-- Constants *(v1.3.0)*: `AGPKG_BUF_MAXLEN` (16 MiB, sankoch's gzip ceiling; 8 MiB before),
-  `AGPKG_MAX_PACKAGE_SIZE` (100 MiB, `== RC_DOWNLOAD_MAX_BYTES`), `AGPKG_NAME_MAX` (1,024),
-  `AGPKG_EXT_MAX` (64 KiB). `tentry_mode` / `tentry_set_mode` *(added v1.3.0)* beside
+  *v1.6.0 (ADR-0019):* a bundle is read as a stream. All five readers take a tar of up to
+  `AGPKG_UNPACKED_MAX` (it was 16 MiB) with at most `AGPKG_ENTRIES_MAX` headers, and reject the
+  bundle past either. `agpkg_inspect` reads a file of up to `AGPKG_MAX_PACKAGE_SIZE`.
+  `agpkg_read_entry` returns `0` for an entry over `AGPKG_BUF_MAXLEN`; `agpkg_extract_to_dir` has no
+  limit on one file. A bundle with exactly one byte after its gzip stream is rejected unless that
+  byte is zero, as `gzip -d` rejects it; the byte was ignored before.
+- Constants *(v1.3.0)*: `AGPKG_MAX_PACKAGE_SIZE` (100 MiB, `== RC_DOWNLOAD_MAX_BYTES`),
+  `AGPKG_NAME_MAX` (1,024), `AGPKG_EXT_MAX` (64 KiB). *(v1.6.0)*: `AGPKG_UNPACKED_MAX` (512 MiB, the
+  whole tar), `AGPKG_ENTRIES_MAX` (32,768), `AGPKG_BUF_MAXLEN` (16 MiB, one entry in memory; it was
+  the ceiling on the whole tar). `tentry_mode` / `tentry_set_mode` *(added v1.3.0)* beside
   `tentry_new` / `tentry_name` / `tentry_data` / `tentry_len`.
 
 ## pipeline — `src/pipeline.cyr`
 
 The end-to-end flow (ADR-0009); both trust gates are enforced at install.
 
-- `pipeline_package(manifest, sandbox): bundle` — gzipped-ustar `.agnos-agent` bytes.
-- `pipeline_publish(tlog, bundle, sk, sig_out[64], now): LogEntry*` — sign + transparency-log.
-- `pipeline_extract_manifest(bundle): manifest|0`; `pipeline_extract_sandbox(bundle): sandbox|0`.
+- `pipeline_package(manifest, sandbox): bundle|0` — gzipped-ustar `.agnos-agent` bytes. *v1.6.0
+  (ADR-0020):* `0` if the manifest or the sandbox profile could not be read back: a text that is not
+  UTF-8, a `category` outside the enum, or either of the two over `AGPKG_BUF_MAXLEN`.
+- `pipeline_publish(tlog, bundle, sk, sig_out[64], now): LogEntry*|0` — sign + transparency-log.
+  *v1.6.0 (ADR-0020):* `0` for a bundle whose manifest cannot be read. Nothing is signed or logged
+  then, and `sig_out` is left as it was. v1.5.2 logged a bundle it could not read as `unknown` 0.0.0.
+- `pipeline_extract_manifest(bundle): manifest|0`; `pipeline_extract_sandbox(bundle): sandbox|0`. A
+  sandbox of `0` means that the bundle does not say what it asks for, not that it asks for nothing.
+- Every call that takes a bundle, `rc_publish` and `rc_publish_signed` included, answers `0` for the
+  `0` of `pipeline_package` (v1.6.0).
 - `pipeline_install(reg, keyring, bundle, sig, sig_len, expected_hash: Str, now): InstallResult*|0`
   — **gate 1** (signature, keyed by publisher key_id) + **gate 2** (SHA-256 digest), then quota,
   then **extract** to `packages/<name>`, then record and save (v1.1.3: extract-first, as Rust).
@@ -327,13 +351,17 @@ The end-to-end flow (ADR-0009); both trust gates are enforced at install.
   extraction / failed index save; a fresh install's partial directory is removed.
   *v1.3.0 (ADR-0014):* a bundle over `AGPKG_MAX_PACKAGE_SIZE` returns `0` before anything is read;
   the quota is checked against the bundle size and the extracted size, both before any file is
-  written; the bundle is inflated once.
+  written.
   *v1.4.0 (ADR-0015):* extraction is confined (see `agpkg_extract_to_dir`). A fresh install's
   rollback removes only a real directory; a symlink at `packages/<name>` is left as found.
   *v1.5.1 (ADR-0016):* after both gates, an upgrade must keep its publisher key: the installed
   version's `key_id`, a successor the keyring declares, or one approved with
   `registry_allow_key_change`. Otherwise it returns `0` and nothing is written. An approval it
   uses is used up.
+  *v1.6.0 (ADR-0019):* the tar may be up to `AGPKG_UNPACKED_MAX` (it was 16 MiB). The bundle is
+  inflated once to validate it whole, then again to extract it.
+  *v1.6.0 (ADR-0020):* returns `0` for every bundle if the registry's root path is not UTF-8, since
+  the index records the install directory and could not be read back.
 
 ---
 

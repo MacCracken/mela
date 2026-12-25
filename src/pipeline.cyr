@@ -16,18 +16,22 @@
 # sandhi). pipeline_install verifies both gates then extracts to disk.
 
 # package — build a gzipped-ustar `.agnos-agent` bundle (bytes Str) from a
-# manifest + sandbox profile. The publishable/distributable artifact.
+# manifest + sandbox profile. The publishable/distributable artifact. 0 if
+# either could not be read back out of it (_agpkg_texts_ok). The functions below
+# take that 0 as a bundle that does not read.
 fn pipeline_package(manifest, sandbox): i64 {
-    var entries = vec_new();
     var mjson = mela_manifest_to_json(manifest);
-    vec_push(entries, tentry_new(str_from("manifest.json"), str_data(mjson), str_len(mjson)));
     var sjson = sbprofile_to_json(sandbox);
+    if (_agpkg_texts_ok(mjson, sjson) == 0) { return 0; }
+    var entries = vec_new();
+    vec_push(entries, tentry_new(str_from("manifest.json"), str_data(mjson), str_len(mjson)));
     vec_push(entries, tentry_new(str_from("sandbox.json"), str_data(sjson), str_len(sjson)));
     return _gzip_str(_tar_build(entries));
 }
 
 # extract the MarketplaceManifest from a bundle, or 0.
 fn pipeline_extract_manifest(bundle): i64 {
+    if (bundle == 0) { return 0; }
     var mjson = agpkg_read_entry(str_data(bundle), str_len(bundle), str_from("manifest.json"));
     if (mjson == 0) { return 0; }
     return manifest_from_json(mjson);
@@ -36,27 +40,25 @@ fn pipeline_extract_manifest(bundle): i64 {
 # extract the sandbox SandboxProfile from a bundle, or 0 (the capability surface
 # disclosed before install).
 fn pipeline_extract_sandbox(bundle): i64 {
+    if (bundle == 0) { return 0; }
     var sjson = agpkg_read_entry(str_data(bundle), str_len(bundle), str_from("sandbox.json"));
     if (sjson == 0) { return 0; }
     return sbprofile_from_json(sjson);
 }
 
-# publish — sign the bundle and append it to the transparency log. Writes the
-# 64-byte signature to `sig_out` and returns the log entry.
+# publish — sign the bundle and append it to the transparency log under the
+# name, version and key_id of its own manifest. Writes the 64-byte signature to
+# `sig_out` and returns the log entry. 0 if the manifest cannot be read: nothing
+# is signed or logged, and `sig_out` is left as it was. The log only grows, so an
+# entry that cannot say what it is for would stay for good (ADR-0020).
 fn pipeline_publish(tlog, bundle, sk, sig_out, now): i64 {
+    var manifest = pipeline_extract_manifest(bundle);
+    if (manifest == 0) { return 0; }
     ed25519_sign(sk, str_data(bundle), str_len(bundle), sig_out);
     var content_hash = trust_hash_data(str_data(bundle), str_len(bundle));
     var sig_hash = trust_hash_data(sig_out, 64);
-    var manifest = pipeline_extract_manifest(bundle);
-    var pkg = str_from("unknown");
-    var ver = str_from("0.0.0");
-    var kid = str_from("");
-    if (manifest != 0) {
-        pkg = manifest_qualified_name(manifest);
-        ver = man_version(manifest);
-        kid = pub_key_id(man_publisher(manifest));
-    }
-    return tlog_append(tlog, pkg, ver, kid, content_hash, sig_hash, now);
+    return tlog_append(tlog, manifest_qualified_name(manifest), man_version(manifest),
+      pub_key_id(man_publisher(manifest)), content_hash, sig_hash, now);
 }
 
 # Remove a fresh install's partly written directory: only a real directory,
@@ -74,16 +76,17 @@ fn _pipeline_undo_dir(dir: Str): i64 {
 # signature (gate 1), digest mismatch (gate 2), an upgrade under a key that does
 # not continue the installed one (ADR-0016), invalid manifest, quota.
 # `expected_hash` of "" skips the digest comparison (compute + record only); a
-# non-empty value must match the bundle's SHA-256. The bundle is inflated once
-# for the whole install (ADR-0014).
+# non-empty value must match the bundle's SHA-256. The bundle is inflated once to
+# validate it and read the manifest, and once more to extract it (ADR-0019).
 fn pipeline_install(reg, keyring, bundle, sig, sig_len, expected_hash: Str, now): i64 {
+    if (bundle == 0) { return 0; }
     var data = str_data(bundle);
     var len = str_len(bundle);
     if (len > AGPKG_MAX_PACKAGE_SIZE) { return 0; }   # Rust MAX_PACKAGE_SIZE, before anything else
 
-    var arc = _agpkg_open(data, len);
+    var arc = _agpkg_open(data, len, str_from("manifest.json"));
     if (arc == 0) { return 0; }
-    var mjson = _agpkg_entry(arc, str_from("manifest.json"));
+    var mjson = _agpkg_content(arc);
     if (mjson == 0) { return 0; }
     var manifest = manifest_from_json(mjson);
     if (manifest == 0) { return 0; }

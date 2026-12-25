@@ -704,7 +704,7 @@ fn test_keyring_load() {
     var DHEX = trust_hex_encode(&dpk, 32);
     var DIR = "/tmp/mela-test-keyring";
     rclean(DIR);
-    sys_mkdir(str_data(str_from(DIR)), 493);
+    xmkdir(str_data(str_from(DIR)), 493);
     var arr = json_v_arr_new();
     json_v_arr_push(arr, kv_to_jv(kv_new(GAMMA, 0,    0, 0,    GHEX)));
     json_v_arr_push(arr, kv_to_jv(kv_new(GAMMA, 1000, 1, 2000, GHEX)));
@@ -743,11 +743,11 @@ fn test_keyring_load() {
     file_write_all(str_data(mp), str_data(mb), str_len(mb));
     assert_eq(keyring_load_dir(kr, str_from(DIR)), 2, "mixed file skipped whole");
     assert_eq(vec_len(mela_keyring_get_all_versions(kr, DELTA)), 0, "no delta version loaded");
-    sys_unlink(str_data(mp));
-    sys_unlink(str_data(badp));
+    xunlink(str_data(mp));
+    xunlink(str_data(badp));
 
     # revocation: delete gamma.json, reload the same keyring
-    sys_unlink(str_data(fp));
+    xunlink(str_data(fp));
     assert_eq(keyring_load_dir(kr, str_from(DIR)), 0, "revoked: reload loads 0");
     assert_eq(keyring_get_current_key(kr, GAMMA, 1500), 0, "revoked key no longer trusted");
     assert_eq(mela_keyring_len(kr), 0, "keyring empty after revocation");
@@ -755,14 +755,14 @@ fn test_keyring_load() {
     # Rust keyring_load_malformed_file, exactly: a dir holding only bad.json loads 0
     file_write_all(str_data(badp), "not valid json", 14);
     assert_eq(keyring_load_dir(kr, str_from(DIR)), 0, "only a malformed file -> 0");
-    sys_unlink(str_data(badp));
+    xunlink(str_data(badp));
 
     # a file named exactly ".json" has no extension (Rust Path::extension) and is skipped
     var dotj = path_join(str_from(DIR), str_from(".json"));
     var dbody = json_v_build(arr);
     file_write_all(str_data(dotj), str_data(dbody), str_len(dbody));
     assert_eq(keyring_load_dir(kr, str_from(DIR)), 0, "a file named .json is not a key file");
-    sys_unlink(str_data(dotj));
+    xunlink(str_data(dotj));
 
     # an absent dir empties a populated keyring
     var kr2 = mela_keyring_new();
@@ -786,6 +786,9 @@ fn test_keyring_load() {
       "numeric public_key_hex -> 0");
     var open_ended = kv_from_json(str_from("{\"key_id\":\"k\",\"valid_from\":5,\"has_until\":0,\"public_key_hex\":\"00\"}"));
     assert_neq(open_ended, 0, "has_until 0 needs no valid_until");
+    # serde reads -0 as a float, so an integer field refuses it (cyrius 6.7.18 took it)
+    assert_eq(kv_from_json(str_from("{\"key_id\":\"k\",\"valid_from\":-0,\"has_until\":0,\"public_key_hex\":\"00\"}")), 0,
+      "valid_from -0 -> 0");
     assert_eq(kv_has_until(open_ended), 0, "open-ended key decoded");
     assert_neq(kv_from_json(kv_to_json(kv_new(str_from("w"), 1, 1, 9, str_from(Z)))), 0, "writer output still decodes");
     return 0;
@@ -933,6 +936,19 @@ fn test_transparency_json() {
     store64(vec_get(bad, 0) + 40, str_from("tampered"));   # content_hash @ offset 40
     assert_eq(tlog_from_json(tlog_to_json(bad)), 0, "tampered import rejected");
 
+    # an entry with text that is not UTF-8 would make the whole export unreadable:
+    # nothing is appended (ADR-0020)
+    var ul = tlog_new();
+    var l1 = "caf\xe9";                              # Latin-1; UTF-8 has c3 a9
+    assert_eq(tlog_add(ul, l1, "1.0.0", "k1", "h1", "s1"), 0, "package not UTF-8: refused");
+    assert_eq(tlog_add(ul, "a/b", l1, "k1", "h1", "s1"), 0, "version not UTF-8: refused");
+    assert_eq(tlog_add(ul, "a/b", "1.0.0", l1, "h1", "s1"), 0, "key_id not UTF-8: refused");
+    assert_eq(tlog_add(ul, "a/b", "1.0.0", "k1", l1, "s1"), 0, "content_hash not UTF-8: refused");
+    assert_eq(tlog_add(ul, "a/b", "1.0.0", "k1", "h1", l1), 0, "signature_hash not UTF-8: refused");
+    assert_eq(tlog_len(ul), 0, "not UTF-8: nothing appended");
+    assert_neq(tlog_add(ul, "caf\xc3\xa9", "1.0.0", "k1", "h1", "s1"), 0, "UTF-8: appended");
+    assert_neq(tlog_from_json(tlog_to_json(ul)), 0, "UTF-8: read back");
+
     # invalid JSON rejected
     assert_eq(tlog_from_json(str_from("not json")), 0, "invalid json rejected");
 
@@ -986,11 +1002,11 @@ fn test_transparency_v2() {
       str_from("h1"), str_from("s1"), str_from(""), str_from(""));
     assert_eq(log_hash_version(k1), LOG_HASH_V2, "new entries are v2");
     assert_eq(str_eq_cstr(log_entry_compute_hash(k1),
-      "e17990f5ad8b1b51144970aed6ba2bdeaddb9bf2e08f4b867d9cc8b59dce8f02"), 1, "v2 KAT 1");
+        "e17990f5ad8b1b51144970aed6ba2bdeaddb9bf2e08f4b867d9cc8b59dce8f02"), 1, "v2 KAT 1");
     var k2 = log_entry_new(7, 0 - 1, str_from("a/b"), str_from("2.0.0"), str_from("k"), str_from("c"), str_from("s"),
       str_from("5e474e9d5d542f481e35b39fa9f3cf80d28f1e4426498956e4621c2ad281f395"), str_from(""));
     assert_eq(str_eq_cstr(log_entry_compute_hash(k2),
-      "16eaf7e21df998ec56d8a92362e20da42a7f1bc2d3ae080f633060d753a2b272"), 1, "v2 KAT 2 (negative timestamp)");
+        "16eaf7e21df998ec56d8a92362e20da42a7f1bc2d3ae080f633060d753a2b272"), 1, "v2 KAT 2 (negative timestamp)");
 
     # the v1 ambiguities, and v2 telling the entries apart
     var a1 = _t_entry(0, 1000, "1/x", "1", "", LOG_HASH_V1);
@@ -1137,20 +1153,20 @@ fn test_log_checkpoints() {
     var kat = _ckpt_new(ORIGIN, 0, str_from(""), 1700000000, kl, str_from(""));
     var kb0 = _ckpt_body(kat, CKPT_TAG);
     assert_eq(str_eq_cstr(trust_hex_encode(str_data(kb0), str_len(kb0)),
-      "000000000000001f6d656c612e7472616e73706172656e63792e636865636b706f696e742e7631000000000000000f6578616d706c652e6f72672f6c6f6700000000000000000000000000000000000000006553f100"),
+        "000000000000001f6d656c612e7472616e73706172656e63792e636865636b706f696e742e7631000000000000000f6578616d706c652e6f72672f6c6f6700000000000000000000000000000000000000006553f100"),
       1, "kat: empty-log body");
     var kat5 = _ckpt_new(ORIGIN, 5, str_from("abababababababababababababababababababababababababababababababab"), 0 - 1, kl, str_from(""));
     var kb5 = _ckpt_body(kat5, CKPT_TAG);
     assert_eq(str_eq_cstr(trust_hex_encode(str_data(kb5), str_len(kb5)),
-      "000000000000001f6d656c612e7472616e73706172656e63792e636865636b706f696e742e7631000000000000000f6578616d706c652e6f72672f6c6f670000000000000005000000000000004061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162ffffffffffffffff"),
+        "000000000000001f6d656c612e7472616e73706172656e63792e636865636b706f696e742e7631000000000000000f6578616d706c652e6f72672f6c6f670000000000000005000000000000004061626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162616261626162ffffffffffffffff"),
       1, "kat: size, head and a negative timestamp");
     var e0 = tlog_checkpoint(tlog_new(), ORIGIN, &skl, 1700000000);
     assert_eq(str_eq_cstr(_ckpt_sig(e0),
-      "36081635fe9c85776b4702ae1c64281b95c38b576435b8891663be7a0d76be41b62ffa05a63d0bf260726238529d29ea12dac6968075d5a791b66757d2ca1b0b"),
+        "36081635fe9c85776b4702ae1c64281b95c38b576435b8891663be7a0d76be41b62ffa05a63d0bf260726238529d29ea12dac6968075d5a791b66757d2ca1b0b"),
       1, "kat: the log's signature");
     ckpt_cosign(e0, &sk1);
     assert_eq(str_eq_cstr(load64(vec_get(_ckpt_cosigs(e0), 0) + 8),
-      "cb0b41415c36f9e9a903601c9a116784171a0267489bfb510b48602dc22d75a77703d3532b79aa07254143c9bf0227e52f13a44e9d4868ac55098ed4c5d42e02"),
+        "cb0b41415c36f9e9a903601c9a116784171a0267489bfb510b48602dc22d75a77703d3532b79aa07254143c9bf0227e52f13a44e9d4868ac55098ed4c5d42e02"),
       1, "kat: a witness cosignature");
     assert_eq(str_eq(ckpt_key_id(e0), kl), 1, "kat: key_id derives from the secret key");
     assert_eq(ckpt_verify(e0, logkr, NOW), 1, "empty log: verifies");
@@ -1182,9 +1198,9 @@ fn test_log_checkpoints() {
     assert_eq(ckpt_verify(_t_ckpt_with(cp3, 2, ckpt_head(cp5)), logkr, NOW), 0, "binds: head");
     assert_eq(ckpt_verify(_t_ckpt_with(cp3, 3, 1501), logkr, NOW), 0, "binds: timestamp");
     assert_eq(ckpt_verify(_ckpt_new(ORIGIN, 3, ckpt_head(cp3), 1500, kl, str_cat(_ckpt_sig(cp3), str_from("00"))),
-      logkr, NOW), 0, "verify: a signature with trailing hex");
+        logkr, NOW), 0, "verify: a signature with trailing hex");
     assert_eq(ckpt_verify(_ckpt_new(ORIGIN, 3, ckpt_head(cp3), 1500, kl, str_sub(_ckpt_sig(cp3), 0, 126)),
-      logkr, NOW), 0, "verify: a short signature");
+        logkr, NOW), 0, "verify: a short signature");
     assert_eq(ckpt_verify(cp3, wkr, NOW), 0, "verify: a key not in the keyring");
     assert_eq(ckpt_verify(cp3, 0, NOW), 0, "verify: no keyring");
     var latekr = mela_keyring_new();
@@ -1309,7 +1325,7 @@ fn test_log_checkpoints() {
     # proof entries are checked one by one
     var tam = tlog_new();
     vec_push(tam, log_entry_new(3, 1000, str_from("p/q"), str_from("1.0.0"), str_from("k"), str_from("c3"),
-      str_from("s3"), ckpt_head(cp3), log_entry_hash(vec_get(p3, 0))));
+        str_from("s3"), ckpt_head(cp3), log_entry_hash(vec_get(p3, 0))));
     vec_push(tam, vec_get(p3, 1));
     assert_eq(ckpt_consistent(cp3, cp5, tam), 0, "proof: an entry whose hash is not its own");
     var odd = log_entry_new(7, 1000, str_from("p/d"), str_from("1.0.0"), str_from("k"), str_from("c3"),
@@ -1428,7 +1444,7 @@ fn test_log_checkpoints() {
 
 # Remove any stale index so on-disk reopen tests start clean.
 fn rclean(dir) {
-    sys_unlink(str_data(path_join(str_from(dir), str_from("index.json"))));
+    xunlink(str_data(path_join(str_from(dir), str_from("index.json"))));
     return 0;
 }
 
@@ -1559,17 +1575,17 @@ fn test_registry_uninstall_fs() {
     var dir = instres_install_dir(res);
 
     # materialize the install dir + a nested file on disk, as extraction would
-    sys_mkdir(str_data(registry_packages_dir(reg)), 493);
-    sys_mkdir(str_data(dir), 493);
+    xmkdir(str_data(registry_packages_dir(reg)), 493);
+    xmkdir(str_data(dir), 493);
     var sub = path_join(dir, str_from("bin"));
-    sys_mkdir(str_data(sub), 493);
+    xmkdir(str_data(sub), 493);
     var f = path_join(sub, str_from("agent.bin"));
     file_write_all(str_data(f), str_data(str_from("XYZ")), 3);
     assert_eq(is_dir(dir), 1, "install dir on disk before uninstall");
 
     # v1.1.1 (D2): a symlink inside the install dir points outside it
     var VICTIM = "/tmp/mela-test-rm-victim";
-    sys_mkdir(VICTIM, 493);
+    xmkdir(VICTIM, 493);
     var keep = path_join(str_from(VICTIM), str_from("keep.txt"));
     file_write_all(str_data(keep), "K", 1);
     xsymlink(VICTIM, str_data(path_join(dir, str_from("data"))));
@@ -1814,6 +1830,21 @@ fn test_ratings() {
     assert_eq(rstore_add_rating(rstore_new(), str_from("a"), str_from(""),  3,   0, str_from(""), str_from("1.0.0"), 1), 0, "empty package rejected");
     assert_eq(rstore_add_rating(rstore_new(), str_from("a"), str_from("p"), 4,   1, repeat_char(2001, 120), str_from("1.0.0"), 1), 0, "review too long rejected");
     assert_neq(rstore_add_rating(rstore_new(), str_from("a"), str_from("p"), 5,  1, repeat_char(2000, 121), str_from("1.0.0"), 1), 0, "review at max length ok");
+
+    # text that is not UTF-8 would make the saved store unreadable (ADR-0020)
+    var u8 = rstore_new();
+    var l1 = str_from("caf\xe9");                    # Latin-1; UTF-8 has c3 a9
+    assert_eq(rstore_add_rating(u8, l1, str_from("p"), 4, 1, str_from("r"), str_from("1.0.0"), 1), 0, "agent not UTF-8: rejected");
+    assert_eq(rstore_add_rating(u8, str_from("a"), l1, 4, 1, str_from("r"), str_from("1.0.0"), 1), 0, "package not UTF-8: rejected");
+    assert_eq(rstore_add_rating(u8, str_from("a"), str_from("p"), 4, 1, l1, str_from("1.0.0"), 1), 0, "review not UTF-8: rejected");
+    assert_eq(rstore_add_rating(u8, str_from("a"), str_from("p"), 4, 1, str_from("r"), l1, 1), 0, "version not UTF-8: rejected");
+    assert_eq(rstore_total_count(u8), 0, "not UTF-8: nothing added");
+    assert_neq(rstore_add_rating(u8, str_from("a"), str_from("p"), 4, 1, str_from("caf\xc3\xa9\t\n"), str_from("1.0.0"), 1), 0,
+      "UTF-8 with a tab and a newline: taken");
+    var u8b = rstore_from_json(rstore_to_json(u8));
+    assert_neq(u8b, 0, "UTF-8 with a tab and a newline: read back");
+    assert_eq(str_eq_cstr(rating_review(vec_get(rstore_get_ratings(u8b, filter_new()), 0)), "caf\xc3\xa9\t\n"), 1,
+      "UTF-8 with a tab and a newline: the same text");
 
     # dedup: same agent + package, latest wins
     var sd = rstore_new();
@@ -2384,6 +2415,25 @@ fn test_strict_decode() {
     assert_eq(publisher_from_json(_sd("{\"name\":\"P\",\"key_id\":\"k\",\"homepage\":3}")), 0, "publisher: numeric homepage -> 0");
     assert_neq(publisher_from_json(_sd("{\"name\":\"P\",\"key_id\":\"k\"}")), 0, "publisher: homepage optional");
 
+    # RFC 8259 strings: a raw control character or bytes that are not UTF-8 refuse
+    # the document, as serde_json did (cyrius 6.7.18's bayan took both)
+    var dpre = "{\"name\":\"x\",\"version\":\"1.0.0\",\"description\":\"a";
+    var dbad = vec_new();
+    vec_push(dbad, str_from("\t"));
+    vec_push(dbad, str_from("\n"));
+    vec_push(dbad, str_from("\x01"));
+    vec_push(dbad, str_from("\xff"));                   # never a UTF-8 byte
+    vec_push(dbad, str_from("\xc0\x80"));               # an overlong NUL
+    vec_push(dbad, str_from("\xed\xa0\x80"));           # a surrogate half
+    var di = 0;
+    while (di < vec_len(dbad)) {
+        assert_eq(manifest_from_json(str_cat(str_cat(str_cat(_sd(dpre), vec_get(dbad, di)), _sd("\",")),
+              str_cat(_sd(MP), _sd("}")))), 0, "manifest: a raw control character or bad UTF-8 -> 0");
+        di = di + 1;
+    }
+    assert_neq(manifest_from_json(str_cat(str_cat(str_cat(_sd(dpre), str_from("\xc3\xa9\\t")), _sd("\",")),
+          str_cat(_sd(MP), _sd("}")))), 0, "manifest: UTF-8 and an escaped tab -> ok");
+
     # transparency entries
     # an entry stamped 0, so a lenient decoder reading a string timestamp as 0
     # would find a matching hash: only the type check can refuse it
@@ -2571,7 +2621,7 @@ fn test_transport() {
       "options: download deadline 300 s");
     var ua = sandhi_headers_get(_rc_headers(), "User-Agent");
     assert_neq(ua, 0, "headers: User-Agent present");
-    assert_eq(streq(ua, str_data(str_clone(str_cat(str_from("agnos-marketplace/"), str_from(MELA_VERSION))))), 1,
+    assert_eq(streq(ua, str_cstr(str_cat(str_from("agnos-marketplace/"), str_from(MELA_VERSION)))), 1,
       "headers: User-Agent is agnos-marketplace/<version>");
     assert_eq(streq(MELA_VERSION, CYRIUS_PKG_VERSION), 1, "MELA_VERSION matches VERSION");
 
@@ -2621,8 +2671,8 @@ fn test_transport() {
 fn test_extraction() {
     test_group("extraction");
     var DIR = "/tmp/mela-extract";
-    sys_unlink(str_data(path_join(str_from(DIR), str_from("manifest.json"))));
-    sys_unlink(str_data(path_join(str_from(DIR), str_from("sandbox.json"))));
+    xunlink(str_data(path_join(str_from(DIR), str_from("manifest.json"))));
+    xunlink(str_data(path_join(str_from(DIR), str_from("sandbox.json"))));
 
     var agent = mk_agent(str_from("extract-pkg"), str_from("d"));
     var manifest = mela_manifest_new(agent, publisher_new(str_from("P"), str_from("k"), str_from("")), CAT_UTILITY, str_from("1.0.0"));
@@ -2690,6 +2740,15 @@ fn _t_names(t) {
     return agpkg_inspect_bytes(str_data(gz), str_len(gz));
 }
 
+# The whole file at `path` as a Str, or an empty one if it cannot be read (so
+# the assertion on its content fails instead of faulting the suite).
+fn _t_read(path): Str {
+    var n = 0;
+    var b = file_read_whole(str_cstr(path), &n);
+    if (b == 0) { return str_from(""); }
+    return str_new(b, n);
+}
+
 # The first entry's name in a _tar_scan Vec, or "" if there is none (so a
 # broken reader fails the assertion instead of faulting the suite).
 fn _t_name0(v) {
@@ -2715,7 +2774,7 @@ fn test_long_names() {
     # _tar_split: GNU tar's rule
     assert_eq(_tar_split(repeat_char(100, 97)), 0, "split: 100 bytes fits the name field");
     var n150 = str_cat(str_cat(str_cat(str_cat(repeat_char(60, 97), str_from("/")), repeat_char(60, 98)),
-      str_from("/")), repeat_char(28, 99));
+        str_from("/")), repeat_char(28, 99));
     assert_eq(str_len(n150), 150, "split: fixture is 150 bytes");
     assert_eq(_tar_split(n150), 121, "split: at the last '/' within 156 bytes");
     var n256 = str_cat(str_cat(repeat_char(155, 112), str_from("/")), repeat_char(100, 113));
@@ -2768,9 +2827,10 @@ fn test_long_names() {
     assert_neq(sl, 0, "GNU L: archive accepted");
     assert_eq(vec_len(sl), 1, "GNU L: one entry");
     assert_eq(str_eq(_t_name0(sl), n300), 1, "GNU L: the 300-byte name applies");
-    if (_t_name0(sl) != 0) { if (str_len(_t_name0(sl)) > 0) {
-        assert_eq(memeq(tentry_data(vec_get(sl, 0)), str_data(pay), str_len(pay)), 1, "GNU L: data is the next entry's");
-    } }
+    var gzl = _gzip_str(tl);
+    var ld = agpkg_read_entry(str_data(gzl), str_len(gzl), n300);
+    assert_neq(ld, 0, "GNU L: entry found by its long name");
+    if (ld != 0) { assert_eq(str_eq(ld, pay), 1, "GNU L: data is the next entry's"); }
 
     # PAX 'x' path
     var px = _t_pax_rec("path", n300);
@@ -2881,6 +2941,14 @@ fn test_long_names() {
     var tex = _tar_build(ext);
     _t_tar_flag(tex, 0, 76);
     assert_eq(_t_tar_all_reject(tex), 1, "extension entry over AGPKG_EXT_MAX: rejected");
+
+    store8(ebig + 8, 0);                           # an 8-byte name, then 64 KiB less 9 of filler
+    var exm = _t_es1(str_from("././@LongLink"), str_new(ebig, AGPKG_EXT_MAX));
+    _t_push(exm, str_from("x"), pay);
+    var txm = _tar_build(exm);
+    _t_tar_flag(txm, 0, 76);
+    assert_eq(str_eq_cstr(_t_name0(_tar_scan(str_data(txm), str_len(txm))), "aaaaaaaa"), 1,
+      "extension entry of exactly AGPKG_EXT_MAX: read");
 
     var nulb = alloc(12);
     memcpy(nulb, "12 path=a\0b\n", 12);
@@ -2993,7 +3061,12 @@ fn test_file_modes() {
     _t_tar_fix_sum(str_data(bm), 0);
     assert_eq(_t_tar_all_reject(bm), 1, "non-octal mode: rejected");
 
-    # the packer: an execute bit on the source -> 0755, else 0644
+    # the packer: an execute bit on the source -> 0755, else 0644. agnos has no
+    # chmod (its wrapper answers 0 and does nothing), so no fixture has the bit there.
+    var can_chmod = 1;
+    #ifdef CYRIUS_TARGET_AGNOS
+    can_chmod = 0;
+    #endif
     var PD = "/tmp/mela-pack-modes";
     setup_build(PD, "lib/libflutter_engine.so", 1, 1);
     var eng = path_join(str_from(PD), str_from("lib/libflutter_engine.so"));
@@ -3007,8 +3080,8 @@ fn test_file_modes() {
     sys_chmod(str_data(note), 0x180);              # 0600
     var pout = pack_flutter_app(str_from(PD), mk_pfconfig(), str_from("/tmp/mela-pack-modes-out"));
     assert_neq(pout, 0, "packer: packs");
-    var pb = _read_file(pout);
-    var pa = _agpkg_open(str_data(pb), str_len(pb));
+    var pb = _t_read(pout);
+    var pa = _agpkg_open(str_data(pb), str_len(pb), 0);
     var pes = _agpkg_entries(pa);
     var pi = 0;
     var seen = 0;
@@ -3016,13 +3089,17 @@ fn test_file_modes() {
         var pe = vec_get(pes, pi);
         var nm = tentry_name(pe);
         if (str_eq_cstr(nm, "bin/flutter_engine.so") == 1) {
-            assert_eq(tentry_mode(pe), 0x1ED, "packer: executable engine -> 0755"); seen = seen + 1;
+            if (can_chmod == 1) { assert_eq(tentry_mode(pe), 0x1ED, "packer: executable engine -> 0755"); }
+            else { assert_skip("packer: executable engine -> 0755 (agnos has no chmod)"); }
+            seen = seen + 1;
         }
         if (str_eq_cstr(nm, "bin/my-flutter-app") == 1) {
             assert_eq(tentry_mode(pe), 0x1A4, "packer: non-executable AOT -> 0644"); seen = seen + 1;
         }
         if (str_eq_cstr(nm, "assets/flutter_assets/tool.sh") == 1) {
-            assert_eq(tentry_mode(pe), 0x1ED, "packer: 0700 -> 0755"); seen = seen + 1;
+            if (can_chmod == 1) { assert_eq(tentry_mode(pe), 0x1ED, "packer: 0700 -> 0755"); }
+            else { assert_skip("packer: 0700 -> 0755 (agnos has no chmod)"); }
+            seen = seen + 1;
         }
         if (str_eq_cstr(nm, "assets/flutter_assets/note.txt") == 1) {
             assert_eq(tentry_mode(pe), 0x1A4, "packer: 0600 -> 0644"); seen = seen + 1;
@@ -3034,7 +3111,7 @@ fn test_file_modes() {
     }
     assert_eq(seen, 5, "packer: every checked entry present");
     # the same inputs give the same bytes (ADR-0013 §6)
-    var pb2 = _read_file(pack_flutter_app(str_from(PD), mk_pfconfig(), str_from("/tmp/mela-pack-modes-out2")));
+    var pb2 = _t_read(pack_flutter_app(str_from(PD), mk_pfconfig(), str_from("/tmp/mela-pack-modes-out2")));
     assert_eq(str_eq(pb, pb2), 1, "packer: reproducible with modes");
     return 0;
 }
@@ -3046,8 +3123,22 @@ fn _t_signed(es, sk, sig) {
     return b;
 }
 
+# n bytes that repeat nowhere at the distances the reader and the packer move
+# data by: each 8-byte word is its index times an odd number, so a dropped,
+# doubled or misplaced block shows.
+fn _t_pattern(n) {
+    var b = alloc(n + 8);
+    var i = 0;
+    while (i < n) {
+        store64(b + i, (i >> 3) * 0x9E3779B1);
+        i = i + 8;
+    }
+    return b;
+}
+
 # v1.3.0 (ADR-0014): the 100 MiB bundle cap, the quota checked on both sizes
-# before any write, and a bundle over the old 8 MiB ceiling installing.
+# before any write, and a bundle over the old 8 MiB ceiling installing. v1.6.0
+# (ADR-0019): so does one over 16 MiB, up to AGPKG_UNPACKED_MAX.
 fn test_install_limits() {
     test_group("install-limits");
     var NOW = 1000;
@@ -3074,7 +3165,7 @@ fn test_install_limits() {
     var nb = alloc(NINE);
     memset(nb, 66, NINE);
     var m9 = mela_manifest_to_json(mela_manifest_new(mk_agent(str_from("big-pkg"), str_from("d")), publisher,
-      CAT_UTILITY, str_from("1.0.0")));
+        CAT_UTILITY, str_from("1.0.0")));
     var e9 = _t_es1(str_from("manifest.json"), m9);
     _t_push(e9, str_from("sandbox.json"), sbj);
     var be = tentry_new(str_from("bin/big.so"), nb, NINE);
@@ -3090,23 +3181,48 @@ fn test_install_limits() {
     assert_neq(pipeline_install(r9, keyring, b9, &sig9, 64, str_from(""), NOW), 0, "9 MiB: installs");
     var bigp = path_join(pk9, str_from("bin/big.so"));
     assert_eq(_t_mode(str_data(bigp)), 0x1ED, "9 MiB: installed 0755");
-    var back = _read_file(bigp);
+    var back = _t_read(bigp);
     assert_eq(str_len(back), NINE, "9 MiB: whole file on disk");
     assert_eq(imp_installed_size(registry_get_package(r9, str_from("big-pkg"))),
       str_len(m9) + str_len(sbj) + NINE, "9 MiB: installed_size is the extracted size");
 
-    # over the 16 MiB ceiling: refused, nothing written
-    var OVER = AGPKG_BUF_MAXLEN + 1;
-    var ob = alloc(OVER);
-    memset(ob, 67, OVER);
+    # over 16 MiB, refused until v1.6.0: installs (ADR-0019)
+    var OVER = 17000001;                       # not a multiple of the 64 KiB the extractor moves
+    var ob = _t_pattern(OVER);
     var mo = mela_manifest_to_json(mela_manifest_new(mk_agent(str_from("over-pkg"), str_from("d")), publisher,
-      CAT_UTILITY, str_from("1.0.0")));
+        CAT_UTILITY, str_from("1.0.0")));
     var eo = _t_es1(str_from("manifest.json"), mo);
     vec_push(eo, tentry_new(str_from("bin/over.so"), ob, OVER));
     var sigo[64];
     var bo = _t_signed(eo, &sk, &sigo);
-    assert_eq(pipeline_install(r9, keyring, bo, &sigo, 64, str_from(""), NOW), 0, "over 16 MiB: refused");
-    assert_eq(is_dir(path_join(str_from(D9), str_from("packages/over-pkg"))), 0, "over 16 MiB: nothing written");
+    var opk = path_join(str_from(D9), str_from("packages/over-pkg"));
+    if (is_dir(opk) == 1) { _rmtree(opk); }
+
+    # the ceiling itself, lowered to one byte under this tar: refused, nothing written
+    AGPKG_UNPACKED_MAX = _tar_len(eo) - 1;
+    assert_eq(pipeline_install(r9, keyring, bo, &sigo, 64, str_from(""), NOW), 0, "over the ceiling: refused");
+    assert_eq(is_dir(opk), 0, "over the ceiling: nothing written");
+    AGPKG_UNPACKED_MAX = AGPKG_UNPACKED_MAX + 1;
+    assert_neq(pipeline_install(r9, keyring, bo, &sigo, 64, str_from(""), NOW), 0, "a tar of exactly the ceiling: installs");
+    AGPKG_UNPACKED_MAX = 536870912;
+    var oback = _t_read(path_join(opk, str_from("bin/over.so")));
+    assert_eq(str_len(oback), OVER, "over 16 MiB: whole file on disk");
+    assert_eq(memeq(str_data(oback), ob, OVER), 1, "over 16 MiB: byte-exact");
+    assert_eq(imp_installed_size(registry_get_package(r9, str_from("over-pkg"))), str_len(mo) + OVER,
+      "over 16 MiB: installed_size is the extracted size");
+
+    # a bundle without a manifest.json, and one whose manifest.json is over what
+    # one entry may take in memory: refused
+    var sign[64];
+    var bn = _t_signed(_t_es1(str_from("readme.txt"), str_from("x")), &sk, &sign);
+    assert_eq(pipeline_install(r9, keyring, bn, &sign, 64, str_from(""), NOW), 0, "no manifest.json: refused");
+    AGPKG_BUF_MAXLEN = str_len(m9) - 1;
+    assert_eq(pipeline_install(registry_in_memory(), keyring, b9, &sig9, 64, str_from(""), NOW), 0,
+      "a manifest.json over AGPKG_BUF_MAXLEN: refused");
+    AGPKG_BUF_MAXLEN = str_len(m9);
+    assert_neq(pipeline_install(registry_in_memory(), keyring, b9, &sig9, 64, str_from(""), NOW), 0,
+      "a manifest.json of exactly AGPKG_BUF_MAXLEN: installs");
+    AGPKG_BUF_MAXLEN = 16777216;
 
     # quota: fits the bundle size, not the extracted size -> refused before any write
     var QD = "/tmp/mela-limits-quota";
@@ -3114,7 +3230,7 @@ fn test_install_limits() {
     var qpk = path_join(str_from(QD), str_from("packages/q-pkg"));
     if (is_dir(qpk) == 1) { _rmtree(qpk); }
     var mq1 = mela_manifest_to_json(mela_manifest_new(mk_agent(str_from("q-pkg"), str_from("d")), publisher,
-      CAT_UTILITY, str_from("1.0.0")));
+        CAT_UTILITY, str_from("1.0.0")));
     var eq1 = _t_es1(str_from("manifest.json"), mq1);
     _t_push(eq1, str_from("marker.txt"), str_from("version one"));
     var sq1[64];
@@ -3127,7 +3243,7 @@ fn test_install_limits() {
     var fill = alloc(FILL);
     memset(fill, 65, FILL);
     var mq2 = mela_manifest_to_json(mela_manifest_new(mk_agent(str_from("q-pkg"), str_from("d")), publisher,
-      CAT_UTILITY, str_from("2.0.0")));
+        CAT_UTILITY, str_from("2.0.0")));
     var eq2 = _t_es1(str_from("manifest.json"), mq2);
     _t_push(eq2, str_from("marker.txt"), str_from("version two"));
     vec_push(eq2, tentry_new(str_from("fill.bin"), fill, FILL));
@@ -3261,7 +3377,7 @@ fn test_confinement() {
     mela_keyring_add_key(keyring, kv_new(key_id, NOW - 100, 0, 0, trust_hex_encode(&pk, 32)));
     var publisher = publisher_new(str_from("P"), key_id, str_from(""));
     var mj = mela_manifest_to_json(mela_manifest_new(mk_agent(str_from("conf-pkg"), str_from("d")), publisher,
-      CAT_UTILITY, str_from("1.0.0")));
+        CAT_UTILITY, str_from("1.0.0")));
     var es = _t_es1(str_from("manifest.json"), mj);
     _t_push(es, str_from("bin/target.txt"), pay);
     var sig[64];
@@ -3286,7 +3402,7 @@ fn test_confinement() {
     _rmtree(str_from("/tmp/mela-conf-reg/packages/conf-pkg/bin"));
     xsymlink(OUT, "/tmp/mela-conf-reg/packages/conf-pkg/bin");   # what a running app could plant
     var mj2 = mela_manifest_to_json(mela_manifest_new(mk_agent(str_from("conf-pkg"), str_from("d")), publisher,
-      CAT_UTILITY, str_from("2.0.0")));
+        CAT_UTILITY, str_from("2.0.0")));
     var es2 = _t_es1(str_from("manifest.json"), mj2);
     _t_push(es2, str_from("bin/target.txt"), pay);
     var sig2[64];
@@ -3495,10 +3611,10 @@ fn test_key_continuity() {
     # it cannot record an empty one (manifest_validate)
     var r4 = registry_in_memory();
     var unsigned = mela_manifest_new(mk_agent(str_from("kc-pkg"), str_from("d")), publisher_new(str_from("P"), str_from(""),
-      str_from("")), CAT_UTILITY, str_from("0.1.0"));
+        str_from("")), CAT_UTILITY, str_from("0.1.0"));
     assert_eq(registry_install(r4, unsigned, str_from("h"), 1, NOW), 0, "registry_install: an empty key_id is refused");
     var direct = mela_manifest_new(mk_agent(str_from("kc-pkg"), str_from("d")), publisher_new(str_from("P"), str_from("abc12345"),
-      str_from("")), CAT_UTILITY, str_from("0.1.0"));
+        str_from("")), CAT_UTILITY, str_from("0.1.0"));
     assert_neq(registry_install(r4, direct, str_from("h"), 1, NOW), 0, "registry_install records abc12345");
     assert_eq(pipeline_install(r4, kr, b3, &s3, 64, str_from(""), NOW), 0, "signed upgrade over another recorded key: refused");
     registry_allow_key_change(r4, str_from("kc-pkg"), kb);
@@ -3820,6 +3936,26 @@ fn test_pipeline() {
     assert_eq(is_dir(epk), 0, "disk: install dir removed");
     assert_eq(registry_len(mela_registry_new(str_from(EDIR))), 0, "disk: reopen sees the uninstall");
 
+    # each record holds its install directory, so a registry whose root path is
+    # not UTF-8 has an index that could not be read back: nothing installs there,
+    # and the extracted files are removed (ADR-0020). The same name in UTF-8 works.
+    var LDIR = str_from("/tmp/mela-e2e-root-\xe9");              # Latin-1
+    if (is_dir(LDIR) == 1) { _rmtree(LDIR); }
+    var lreg = mela_registry_new(LDIR);
+    assert_neq(lreg, 0, "root not UTF-8: an empty registry opens");
+    assert_eq(pipeline_install(lreg, keyring, bundle, &sig, 64, content_hash, NOW), 0,
+      "root not UTF-8: install refused");
+    assert_eq(registry_is_empty(lreg), 1, "root not UTF-8: nothing recorded");
+    assert_eq(is_dir(path_join(LDIR, str_from("packages/test-pkg"))), 0, "root not UTF-8: extracted files removed");
+    assert_eq(file_exists(str_data(path_join(LDIR, str_from("index.json")))), 0, "root not UTF-8: no index written");
+    _rmtree(LDIR);
+    var UDIR = str_from("/tmp/mela-e2e-root-\xc3\xa9");          # the same name in UTF-8
+    if (is_dir(UDIR) == 1) { _rmtree(UDIR); }
+    assert_neq(pipeline_install(mela_registry_new(UDIR), keyring, bundle, &sig, 64, content_hash, NOW), 0,
+      "root in UTF-8: installs");
+    assert_eq(registry_len(mela_registry_new(UDIR)), 1, "root in UTF-8: read back");
+    _rmtree(UDIR);
+
     # extraction that cannot land aborts the install: packages/test-pkg is a file
     var BDIR = "/tmp/mela-e2e-blocked";
     rclean(BDIR);
@@ -3914,6 +4050,25 @@ fn test_install_txn() {
     assert_eq(mela_registry_new(str_from(D)), 0, "oversized index: open refused");
     xunlink(str_data(idx));
 
+    # text that is not UTF-8 would make the whole index unreadable: not saved,
+    # the insert undone, and the index on disk as it was (ADR-0020)
+    var ru = mela_registry_new(str_from(D));
+    assert_neq(registry_install(ru, mk_pkg("good", "1.0.0"), str_from("h"), 1, 1), 0, "utf-8: control installs");
+    var bads = str_from("caf\xe9 au lait");           # Latin-1
+    var good2 = mk_manifest(str_from("good"), bads, str_from("2.0.0"), str_from("P"), str_from("k"));
+    assert_eq(registry_install(ru, good2, str_from("h"), 1, 2), 0, "not UTF-8: the upgrade is refused");
+    assert_eq(str_eq_cstr(imp_version(registry_get_package(ru, str_from("good"))), "1.0.0"), 1, "not UTF-8: v1 still recorded");
+    var other = mk_manifest(str_from("other"), bads, str_from("1.0.0"), str_from("P"), str_from("k"));
+    assert_eq(registry_install(ru, other, str_from("h"), 1, 3), 0, "not UTF-8: the install is refused");
+    assert_eq(registry_len(ru), 1, "not UTF-8: insert undone");
+    var ru2 = mela_registry_new(str_from(D));
+    assert_neq(ru2, 0, "not UTF-8: the index on disk still opens");
+    assert_eq(registry_len(ru2), 1, "not UTF-8: and holds the good record");
+    var utf = mk_manifest(str_from("other"), str_from("caf\xc3\xa9"), str_from("1.0.0"), str_from("P"), str_from("k"));
+    assert_neq(registry_install(ru, utf, str_from("h"), 1, 3), 0, "the same word in UTF-8: installs");
+    assert_eq(registry_len(mela_registry_new(str_from(D))), 2, "the same word in UTF-8: read back");
+    xunlink(str_data(idx));
+
     # index.json that is a directory
     xmkdir(str_data(idx), 493);
     assert_eq(mela_registry_new(str_from(D)), 0, "index.json is a dir: open refused");
@@ -3988,31 +4143,46 @@ fn test_agpkg_archive() {
     assert_eq(names_contain(nn, "assets/flutter_assets/link.otf"), 0, "nested: symlinked asset skipped");
     # engine + AssetManifest + M.otf + i.png + manifest + sandbox (no AOT)
     assert_eq(vec_len(nn), 6, "nested: exact entry count");
-    var nb = _read_file(nout);
+    var nb = _t_read(nout);
     var font = agpkg_read_entry(str_data(nb), str_len(nb), str_from("assets/flutter_assets/fonts/M.otf"));
     assert_eq(str_eq_cstr(font, "font"), 1, "nested: content byte-exact");
 
-    # v1.1.3 (D8): the packer fails closed instead of truncating. The ceiling is
-    # 16 MiB since v1.3.0, sankoch's gzip output limit (ADR-0014); it was 8 MiB.
-    var OVER = AGPKG_BUF_MAXLEN + 1;
-    assert_eq(AGPKG_BUF_MAXLEN, 16777216, "the ceiling is 16 MiB (ADR-0014)");
-    var big = alloc(OVER);
-    memset(big, 65, OVER);
+    # v1.1.3 (D8): the packer fails closed instead of truncating. The ceiling was
+    # 8 MiB, then sankoch's 16 MiB (ADR-0014); the files are streamed since v1.6.0
+    # and the ceiling is on the whole tar (ADR-0019).
+    var OVER = 17000001;
+    var big = _t_pattern(OVER);
     var BD = "/tmp/mela-pack-big";
     setup_build(BD, "lib/libflutter_engine.so", 0, 1);
     file_write_all(str_data(path_join(str_from(BD), str_from("lib/libflutter_engine.so"))), big, OVER);
-    assert_eq(_read_file(path_join(str_from(BD), str_from("lib/libflutter_engine.so"))), 0,
-      "file over 16 MiB: _read_file refuses, no truncation");
-    assert_eq(pack_flutter_app(str_from(BD), mk_pfconfig(), str_from("/tmp/mela-pack-big-out")), 0,
-      "engine over 16 MiB: pack fails");
-    var NINE = 9437184;    # 9 MiB: over the old ceiling, under the new one
+    var bigout = pack_flutter_app(str_from(BD), mk_pfconfig(), str_from("/tmp/mela-pack-big-out"));
+    assert_neq(bigout, 0, "engine over 16 MiB: packs since v1.6.0");
+    var bigx = str_from("/tmp/mela-pack-big-x");
+    if (is_dir(bigx) == 1) { _rmtree(bigx); }
+    var bigbytes = _t_read(bigout);
+    assert_eq(agpkg_payload_size(str_data(bigbytes), str_len(bigbytes)) > OVER, 1, "engine over 16 MiB: payload counts it");
+    assert_eq(agpkg_extract_to_dir(str_data(bigbytes), str_len(bigbytes), bigx) > 0, 1, "engine over 16 MiB: extracts");
+    var bigeng = _t_read(path_join(bigx, str_from("bin/flutter_engine.so")));
+    assert_eq(str_len(bigeng), OVER, "engine over 16 MiB: whole file on disk");
+    assert_eq(memeq(str_data(bigeng), big, OVER), 1, "engine over 16 MiB: byte-exact");
+
+    # one entry comes back in memory only up to AGPKG_BUF_MAXLEN
+    assert_eq(AGPKG_BUF_MAXLEN, 16777216, "agpkg_read_entry returns at most 16 MiB (ADR-0019)");
+    assert_eq(agpkg_read_entry(str_data(bigbytes), str_len(bigbytes), str_from("bin/flutter_engine.so")), 0,
+      "an entry over 16 MiB is not returned");
+    assert_neq(agpkg_read_entry(str_data(bigbytes), str_len(bigbytes), str_from("manifest.json")), 0,
+      "the entry after it still is");
+    var NINE = 9437184;
     file_write_all(str_data(path_join(str_from(BD), str_from("lib/libflutter_engine.so"))), big, NINE);
     var nineout = pack_flutter_app(str_from(BD), mk_pfconfig(), str_from("/tmp/mela-pack-big-out"));
     assert_neq(nineout, 0, "9 MiB engine: packs since v1.3.0");
-    var ninebytes = _read_file(nineout);
+    var ninebytes = _t_read(nineout);
     var nineeng = agpkg_read_entry(str_data(ninebytes), str_len(ninebytes), str_from("bin/flutter_engine.so"));
-    assert_eq(str_len(nineeng), NINE, "9 MiB engine: reads back whole");
-    assert_eq(memeq(str_data(nineeng), big, NINE), 1, "9 MiB engine: byte-exact");
+    assert_neq(nineeng, 0, "9 MiB engine: returned");
+    if (nineeng != 0) {
+        assert_eq(str_len(nineeng), NINE, "9 MiB engine: reads back whole");
+        assert_eq(memeq(str_data(nineeng), big, NINE), 1, "9 MiB engine: byte-exact");
+    }
     var LD = "/tmp/mela-pack-longname";
     setup_build(LD, "lib/libflutter_engine.so", 0, 1);
     var lname = alloc(121);
@@ -4034,15 +4204,496 @@ fn test_agpkg_archive() {
         sys_chmod(str_data(upath), 420);
         xunlink(str_data(upath));
     }
-    # install side: a bundle whose tar does not fit the 16 MiB inflate ceiling
+    # a tar over 16 MiB, which the reader could not inflate before v1.6.0
     var bes = vec_new();
     var bm = str_from("{\"name\":\"x\",\"category\":\"Utility\"}");
     vec_push(bes, tentry_new(str_from("manifest.json"), str_data(bm), str_len(bm)));
     vec_push(bes, tentry_new(str_from("bin/big.so"), big, OVER));
     var bgz = _gzip_str(_tar_build(bes));
     assert_neq(bgz, 0, "oversized fixture builds");
-    assert_eq(agpkg_inspect_bytes(str_data(bgz), str_len(bgz)), 0, "over-cap bundle: inspect fails");
-    assert_eq(pipeline_extract_manifest(bgz), 0, "over-cap bundle: manifest not read");
+    var bnames = agpkg_inspect_bytes(str_data(bgz), str_len(bgz));
+    assert_neq(bnames, 0, "over 16 MiB of tar: inspect reads it");
+    if (bnames != 0) { assert_eq(vec_len(bnames), 2, "over 16 MiB of tar: both entries"); }
+    var bman = agpkg_read_entry(str_data(bgz), str_len(bgz), str_from("manifest.json"));
+    assert_neq(bman, 0, "over 16 MiB of tar: manifest read");
+    if (bman != 0) { assert_eq(str_eq(bman, bm), 1, "over 16 MiB of tar: manifest byte-exact"); }
+    return 0;
+}
+
+# How many names are in the Vec a reader returned, or -1 if it returned 0 (so a
+# broken reader fails the assertion instead of faulting the suite).
+fn _t_count(v) {
+    if (v == 0) { return 0 - 1; }
+    return vec_len(v);
+}
+
+# A gzip member holding the Str `s`, with byte `at` from its end xor'ed by `x`.
+fn _t_gz_damaged(s, at, x): Str {
+    var g = _gzip_str(s);
+    var n = str_len(g);
+    var b = alloc(n);
+    memcpy(b, str_data(g), n);
+    store8(b + n - at, (load8(b + n - at) & 0xFF) ^ x);
+    return str_new(b, n);
+}
+
+# The bundle `g` with the n bytes at `tail` after it, and the names read from it.
+fn _t_with_tail(g: Str, tail, n): Str {
+    var b = alloc(str_len(g) + n);
+    memcpy(b, str_data(g), str_len(g));
+    memcpy(b + str_len(g), tail, n);
+    return str_new(b, str_len(g) + n);
+}
+fn _t_tailed(g: Str, tail, n) {
+    var t = _t_with_tail(g, tail, n);
+    return agpkg_inspect_bytes(str_data(t), str_len(t));
+}
+
+# v1.6.0 (ADR-0019): the streamed reader and packer. The limits are lowered here
+# to values a small archive reaches, and put back.
+fn test_streamed_bundles() {
+    test_group("streamed-bundles");
+    assert_eq(AGPKG_UNPACKED_MAX, 536870912, "a bundle's tar inflates to at most 512 MiB");
+    assert_eq(AGPKG_ENTRIES_MAX, 32768, "a bundle has at most 32768 headers");
+    var room = 0;
+    if (_AGPKG_CHUNK >= AGPKG_EXT_MAX) { room = 1; }
+    assert_eq(room, 1, "the scratch block holds the largest extension entry");
+    var SD = "/tmp/mela-streamed";
+
+    # --- the ceiling, on both sides ---
+    var es = _t_es1(str_from("a.txt"), str_from("aaaaa"));
+    _t_push(es, str_from("sub/b.txt"), str_from("bbbbbbbbbb"));
+    var t = _tar_build(es);
+    assert_eq(str_len(t), 3072, "fixture: two headers, two data blocks, two zero blocks");
+    assert_eq(_tar_len(es), 3072, "_tar_len is what _tar_build writes");
+    var g = _gzip_str(t);
+    AGPKG_UNPACKED_MAX = 3072;
+    assert_eq(_t_count(agpkg_inspect_bytes(str_data(g), str_len(g))), 2, "a tar of exactly the ceiling: read");
+    assert_neq(_agpkg_pack(es, 100000), 0, "a tar of exactly the ceiling: packed");
+    var opened = _agpkg_open(str_data(g), str_len(g), 0);
+    AGPKG_UNPACKED_MAX = 3071;
+    assert_eq(agpkg_inspect_bytes(str_data(g), str_len(g)), 0, "one byte over the ceiling: refused");
+    assert_eq(agpkg_payload_size(str_data(g), str_len(g)), 0 - 1, "one byte over the ceiling: no payload size");
+    assert_eq(_agpkg_pack(es, 100000), 0, "one byte over the ceiling: not packed");
+    _t_fresh_dir(SD);
+    assert_eq(_agpkg_extract(opened, str_from(SD)), 0 - 1, "the second pass has the ceiling too");
+    AGPKG_UNPACKED_MAX = 536870912;
+    # what follows the end of the archive counts: it has to be inflated to check the gzip trailer
+    # (more of them than the reader takes at a time)
+    var LONG = 3072 + 200000;
+    var tail = alloc(LONG);
+    memset(tail, 0, LONG);
+    memcpy(tail, str_data(t), 3072);
+    var gt = _gzip_str(str_new(tail, LONG));
+    assert_eq(_t_count(agpkg_inspect_bytes(str_data(gt), str_len(gt))), 2, "bytes after the end blocks: ignored");
+    AGPKG_UNPACKED_MAX = LONG - 1;
+    assert_eq(agpkg_inspect_bytes(str_data(gt), str_len(gt)), 0, "bytes after the end blocks: under the ceiling too");
+    AGPKG_UNPACKED_MAX = 536870912;
+    # sizes that would wrap the sum round to a small one
+    var wrap = vec_new();
+    vec_push(wrap, tentry_new(str_from("w1"), 0, 0x7FFFFFFFFFFFFFFF));
+    vec_push(wrap, tentry_new(str_from("w2"), 0, 0x7FFFFFFFFFFFFFFF));
+    assert_eq(_tar_len(wrap), 0 - 1, "entry sizes past 2^62: refused, not summed to nothing");
+
+    # --- the header count, on both sides; extension headers count ---
+    AGPKG_ENTRIES_MAX = 2;
+    assert_eq(_t_count(agpkg_inspect_bytes(str_data(g), str_len(g))), 2, "as many headers as allowed: read");
+    assert_neq(_agpkg_pack(es, 100000), 0, "as many entries as allowed: packed");
+    var xs = _t_es1(str_from("PaxHeaders/x"), _t_pax_rec("path", str_from("c.txt")));
+    _t_push(xs, str_from("short"), str_from("c"));
+    _t_push(xs, str_from("d.txt"), str_from("d"));
+    AGPKG_ENTRIES_MAX = 3;
+    var tx = _tar_build(xs);
+    _t_tar_flag(tx, 0, 120);
+    assert_eq(_t_count(_t_names(tx)), 2, "three headers, two files: read");
+    AGPKG_ENTRIES_MAX = 2;
+    assert_eq(_t_names(tx), 0, "one header too many: refused");
+    assert_eq(_agpkg_pack(xs, 100000), 0, "one entry too many: not packed");
+    AGPKG_ENTRIES_MAX = 32768;
+
+    # --- the gzip stream is checked to its last byte, before any write ---
+    assert_eq(_t_count(agpkg_inspect_bytes(str_data(g), str_len(g))), 2, "control: the undamaged bundle reads");
+    var crc = _t_gz_damaged(t, 8, 1);
+    assert_eq(agpkg_inspect_bytes(str_data(crc), str_len(crc)), 0, "a wrong CRC-32: refused");
+    _t_fresh_dir(SD);
+    assert_eq(agpkg_extract_to_dir(str_data(crc), str_len(crc), str_from(SD)), 0 - 1, "a wrong CRC-32: not extracted");
+    assert_eq(file_exists("/tmp/mela-streamed/a.txt"), 0, "a wrong CRC-32: nothing written");
+    var isz = _t_gz_damaged(t, 1, 1);
+    assert_eq(agpkg_inspect_bytes(str_data(isz), str_len(isz)), 0, "a wrong length field: refused");
+    assert_eq(agpkg_inspect_bytes(str_data(g), str_len(g) - 1), 0, "a trailer cut short: refused");
+    assert_eq(agpkg_inspect_bytes(str_data(g), 10), 0, "a gzip header alone: refused");
+    assert_eq(agpkg_inspect_bytes(str_data(g), 0), 0, "no bytes: refused");
+
+    # --- what follows the gzip stream: gzip 1.15's own verdicts (`gzip -t`), by hand ---
+    # One last byte that is not zero reads as the start of a stream that is cut
+    # off. v1.5.2 ignored it; sankoch refuses it since 2.10.0. Zeros, and two
+    # bytes or more that start no gzip stream, are ignored.
+    assert_eq(_t_count(_t_tailed(g, "\0", 1)), 2, "one zero byte after the stream: read");
+    assert_eq(_t_tailed(g, "\n", 1), 0, "one newline after the stream: refused");
+    assert_eq(_t_tailed(g, "\x81", 1), 0, "one byte 81 after the stream: refused");
+    assert_eq(_t_tailed(g, "\x1f", 1), 0, "half a gzip magic after the stream: refused");
+    assert_eq(_t_tailed(g, "\x1f\x8b", 2), 0, "a second stream cut off: refused");
+    assert_eq(_t_count(_t_tailed(g, "\n\n", 2)), 2, "two newlines after the stream: read");
+    assert_eq(_t_count(_t_tailed(g, "\0\n", 2)), 2, "a zero byte and a newline after the stream: read");
+    _t_fresh_dir(SD);
+    var nl = _t_with_tail(g, "\n", 1);
+    assert_eq(agpkg_extract_to_dir(str_data(nl), str_len(nl), str_from(SD)), 0 - 1,
+      "one newline after the stream: not extracted");
+    assert_eq(file_exists("/tmp/mela-streamed/a.txt"), 0, "one newline after the stream: nothing written");
+
+    # --- how much of one entry comes back ---
+    AGPKG_BUF_MAXLEN = 10;
+    var ten = agpkg_read_entry(str_data(g), str_len(g), str_from("sub/b.txt"));
+    assert_neq(ten, 0, "an entry of exactly AGPKG_BUF_MAXLEN: returned");
+    if (ten != 0) { assert_eq(str_eq_cstr(ten, "bbbbbbbbbb"), 1, "an entry of exactly AGPKG_BUF_MAXLEN: its bytes"); }
+    AGPKG_BUF_MAXLEN = 9;
+    assert_eq(agpkg_read_entry(str_data(g), str_len(g), str_from("sub/b.txt")), 0, "one byte over: not returned");
+    AGPKG_BUF_MAXLEN = 16777216;
+    assert_eq(agpkg_read_entry(str_data(g), str_len(g), str_from("none")), 0, "an absent entry: 0");
+
+    # --- the cursor ---
+    var c = _tar_cur_gzip(str_data(g), str_len(g), AGPKG_UNPACKED_MAX);
+    var b8[8];
+    assert_eq(_tar_cur_next(c), 1, "cursor: first entry");
+    assert_eq(_tar_cur_read(c, &b8, 2), 2, "cursor: two of its five bytes");
+    assert_eq(_tar_cur_next(c), 1, "cursor: the unread rest is passed over");
+    assert_eq(str_eq_cstr(_tar_cur_name(c), "sub/b.txt"), 1, "cursor: second entry");
+    assert_eq(_tar_cur_read(c, &b8, 8), 8, "cursor: a full buffer");
+    assert_eq(memeq(&b8, "bbbbbbbb", 8), 1, "cursor: the second entry's bytes");
+    assert_eq(_tar_cur_read(c, &b8, 8), 2, "cursor: what is left");
+    assert_eq(_tar_cur_read(c, &b8, 8), 0, "cursor: the entry's end");
+    assert_eq(_tar_cur_next(c), 0, "cursor: the archive's end");
+    assert_eq(_tar_cur_next(c), 0, "cursor: the end repeats");
+    c = _tar_cur_gzip(str_data(crc), str_len(crc), AGPKG_UNPACKED_MAX);
+    var r = _tar_cur_next(c);
+    while (r == 1) { r = _tar_cur_next(c); }
+    assert_eq(r, 0 - 1, "cursor: a damaged stream fails, at the latest at its end");
+    assert_eq(_tar_cur_next(c), 0 - 1, "cursor: the failure repeats");
+    c = _tar_cur_gzip(str_data(g), str_len(g), AGPKG_UNPACKED_MAX);
+    assert_eq(_tar_cur_next(c), 1, "cursor: a walk to give up");
+    _tar_cur_close(c);
+    _tar_cur_close(c);
+    assert_eq(_tar_cur_next(c), 0 - 1, "cursor: closed early, it never says the archive was whole");
+
+    # --- memory: a bundle read takes no buffer of its own from the heap that never frees ---
+    var dups = _t_es1(str_from("same"), str_from("1"));
+    _t_push(dups, str_from("same"), str_from("2"));
+    _t_push(dups, str_from("last"), str_from("3"));
+    var gd = _gzip_str(_tar_build(dups));
+    assert_eq(agpkg_inspect_bytes(str_data(gd), str_len(gd)), 0, "duplicates: refused");
+    agpkg_inspect_bytes(str_data(g), str_len(g));
+    var before = alloc_used();
+    var i = 0;
+    while (i < 100) {
+        agpkg_inspect_bytes(str_data(g), str_len(g));      # walked to the end
+        agpkg_inspect_bytes(str_data(gd), str_len(gd));    # given up in the middle
+        agpkg_inspect_bytes(str_data(crc), str_len(crc));  # failed at the end
+        i = i + 1;
+    }
+    var each = (alloc_used() - before) / 300;
+    assert_eq(each < 16384, 1, "300 reads: under 16 KiB of heap each, not an inflate buffer");
+    _t_fresh_dir(SD);
+    _rc_mkdir_p(str_from("/tmp/mela-streamed/a.txt"));     # a directory where the first file goes
+    before = alloc_used();
+    i = 0;
+    while (i < 100) { agpkg_extract_to_dir(str_data(g), str_len(g), str_from(SD)); i = i + 1; }
+    each = (alloc_used() - before) / 100;
+    assert_eq(agpkg_extract_to_dir(str_data(g), str_len(g), str_from(SD)), 0 - 1, "a file that cannot be written: -1");
+    assert_eq(each < 32768, 1, "100 failed extractions: under 32 KiB of heap each");
+    # one extension entry packed with `path` records: the last one wins, and only it is copied
+    var many = alloc(60016);
+    i = 0;
+    while (i < 6000) { memcpy(many + i * 10, "10 path=a\n", 10); i = i + 1; }
+    memcpy(many + 60000, "16 path=end.txt\n", 16);
+    var ms = _t_es1(str_from("PaxHeaders/m"), str_new(many, 60016));
+    _t_push(ms, str_from("short"), str_from("x"));
+    var tm = _tar_build(ms);
+    _t_tar_flag(tm, 0, 120);
+    before = alloc_used();
+    var mv = _tar_scan(str_data(tm), str_len(tm));
+    assert_eq(alloc_used() - before < 16384, 1, "6001 path records: one is copied");
+    assert_eq(str_eq_cstr(_t_name0(mv), "end.txt"), 1, "6001 path records: the last one wins");
+
+    # --- out of memory: refused, nothing kept ---
+    before = alloc_used();
+    fl_fail_after(0);
+    var refused = 0;
+    i = 0;
+    while (i < 100) {
+        if (agpkg_inspect_bytes(str_data(g), str_len(g)) == 0) { refused = refused + 1; }
+        i = i + 1;
+    }
+    assert_eq(_agpkg_pack(es, 100000), 0, "no memory for the bundle: not packed");
+    fl_fail_after(1);
+    assert_eq(_agpkg_pack(es, 100000), 0, "no memory for the scratch block: not packed");
+    fl_fail_after(0 - 1);
+    assert_eq(refused, 100, "no memory for the scratch block: not read");
+    assert_eq((alloc_used() - before) / 100 < 16384, 1, "no memory: the decoder is given back");
+    assert_eq(_t_count(agpkg_inspect_bytes(str_data(g), str_len(g))), 2, "memory again: read");
+
+    # --- the packer ---
+    var pb = _agpkg_pack(es, 100000);
+    assert_neq(pb, 0, "packer: packs from memory");
+    if (pb == 0) { return 0; }
+    var psz = str_len(pb);
+    assert_eq(_t_count(agpkg_inspect_bytes(str_data(pb), psz)), 2, "packer: the reader reads it");
+    var un = alloc(4096);
+    assert_eq(gzip_decompress(str_data(pb), psz, un, 4096), 3072, "packer: the whole tar");
+    assert_eq(memeq(un, str_data(t), 3072), 1, "packer: the tar _tar_build writes, byte for byte");
+    assert_neq(_agpkg_pack(es, psz), 0, "packer: a bundle of exactly the cap");
+    assert_eq(_agpkg_pack(es, psz - 1), 0, "packer: one byte over the cap fails");
+    assert_eq(_agpkg_pack(es, 0), 0, "packer: no room fails");
+
+    # a source file is read when its turn comes, and must be the size it was measured
+    _t_fresh_dir(SD);
+    var fp = str_from("/tmp/mela-streamed/src.bin");
+    var flen = 200001;
+    var fd = _t_pattern(flen);
+    file_write_all(str_data(fp), fd, flen);
+    var fe = _file_entry(fp, str_from("src.bin"));
+    assert_neq(fe, 0, "packer: a file entry");
+    if (fe == 0) { return 0; }
+    assert_eq(tentry_len(fe), flen, "packer: the entry has the file's size");
+    var fes = vec_new();
+    vec_push(fes, fe);
+    var fg = _agpkg_pack(fes, 1000000);
+    assert_neq(fg, 0, "packer: packs a file");
+    if (fg != 0) {
+        var fb = agpkg_read_entry(str_data(fg), str_len(fg), str_from("src.bin"));
+        assert_neq(fb, 0, "packer: the file reads back");
+        if (fb != 0) { assert_eq(str_eq(fb, str_new(fd, flen)), 1, "packer: the file byte for byte"); }
+    }
+    file_write_all(str_data(fp), fd, flen + 1);
+    assert_eq(_agpkg_pack(fes, 1000000), 0, "packer: a file that grew fails");
+    file_write_all(str_data(fp), fd, flen - 1);
+    assert_eq(_agpkg_pack(fes, 1000000), 0, "packer: a file that shrank fails");
+    xunlink(str_data(fp));
+    assert_eq(_agpkg_pack(fes, 1000000), 0, "packer: a file that is gone fails");
+    assert_eq(_file_entry(fp, str_from("src.bin")), 0, "packer: no entry for a missing file");
+    file_write_all(str_data(fp), "", 0);
+    var ee = vec_new();
+    vec_push(ee, _file_entry(fp, str_from("empty")));
+    var eg = _agpkg_pack(ee, 1000);
+    assert_neq(eg, 0, "packer: an empty file");
+    if (eg != 0) { assert_eq(agpkg_payload_size(str_data(eg), str_len(eg)), 0, "packer: an empty file is empty"); }
+
+    # agpkg_inspect reads no more than the package cap
+    var ip = str_from("/tmp/mela-streamed/b.agnos-agent");
+    file_write_all(str_data(ip), str_data(g), str_len(g));
+    AGPKG_MAX_PACKAGE_SIZE = str_len(g);
+    assert_eq(_t_count(agpkg_inspect(ip)), 2, "inspect: a file of exactly the package cap");
+    AGPKG_MAX_PACKAGE_SIZE = str_len(g) - 1;
+    assert_eq(agpkg_inspect(ip), 0, "inspect: one byte over the package cap");
+    AGPKG_MAX_PACKAGE_SIZE = 104857600;
+    assert_eq(agpkg_inspect(str_from("/tmp/mela-streamed/none")), 0, "inspect: a missing file");
+    return 0;
+}
+
+# A manifest for "scanner" 2.1.0 by "Acme" in which the text number `f` is `t`:
+# 1 name, 2 version, 3 description, 4 publisher name, 5 key_id, 6 homepage,
+# 7 runtime, 8 changelog, 9 min_agnos_version, 10 a screenshot, 11 a tag, 12 a
+# dependency's name, 13 its constraint. 0 replaces none.
+fn _t_text_manifest(key_id: Str, f, t: Str): i64 {
+    var x = vec_new();
+    vec_push(x, 0);
+    vec_push(x, str_from("scanner")); vec_push(x, str_from("2.1.0")); vec_push(x, str_from("Scans"));
+    vec_push(x, str_from("Acme")); vec_push(x, key_id); vec_push(x, str_from("https://example.com"));
+    vec_push(x, str_from("native")); vec_push(x, str_from("First")); vec_push(x, str_from("0.1.0"));
+    vec_push(x, str_from("a.png")); vec_push(x, str_from("net")); vec_push(x, str_from("libscan"));
+    vec_push(x, str_from("1.0.0"));
+    vec_set(x, f, t);
+    var m = mela_manifest_new(mk_agent(vec_get(x, 1), vec_get(x, 3)),
+      publisher_new(vec_get(x, 4), vec_get(x, 5), vec_get(x, 6)), CAT_UTILITY, vec_get(x, 2));
+    man_set_runtime(m, vec_get(x, 7));
+    man_set_changelog(m, vec_get(x, 8));
+    man_set_min_agnos_version(m, vec_get(x, 9));
+    vec_push(man_screenshots(m), vec_get(x, 10));
+    vec_push(man_tags(m), vec_get(x, 11));
+    map_set(man_dependencies(m), vec_get(x, 12), vec_get(x, 13));
+    return m;
+}
+
+# A sandbox profile with one rule and one allowed host.
+fn _t_text_sandbox(path: Str, access: Str, mode: Str, host: Str): i64 {
+    var rules = vec_new(); vec_push(rules, ll_new(path, access));
+    var hosts = vec_new(); vec_push(hosts, host);
+    return sbprofile_new(rules, mode, nr_new(1, hosts));
+}
+
+# A bundle of one entry, made without the packer's checks.
+fn _t_one_entry(name, text: Str): i64 {
+    var es = vec_new();
+    vec_push(es, tentry_new(str_from(name), str_data(text), str_len(text)));
+    return _gzip_str(_tar_build(es));
+}
+
+# 1 if publishing `bundle` is refused and leaves no trace: no entry in `log`, and
+# every byte of the signature buffer as it was.
+fn _t_publish_refused(log, bundle, sk): i64 {
+    var sig[64];
+    memset(&sig, 0xA5, 64);
+    var before = tlog_len(log);
+    if (pipeline_publish(log, bundle, sk, &sig, 1000) != 0) { return 0; }
+    if (tlog_len(log) != before) { return 0; }
+    var i = 0;
+    while (i < 64) {
+        if (load8(&sig + i) != 0xA5) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# Pack a config whose text number `f` (1 app name, 2 version, 3 publisher,
+# 4 description, 5 data dir) is `t`.
+fn _t_text_pack(f, t: Str): i64 {
+    var x = vec_new();
+    vec_push(x, 0);
+    vec_push(x, str_from("scanner")); vec_push(x, str_from("2.1.0")); vec_push(x, str_from("Acme"));
+    vec_push(x, str_from("Scans")); vec_push(x, str_from("/data"));
+    vec_set(x, f, t);
+    var cfg = pfconfig_new(vec_get(x, 1), vec_get(x, 2), vec_get(x, 3), vec_get(x, 4), CAT_DESKTOP_APP,
+      vec_new(), 0, 1, vec_get(x, 5));
+    return pack_flutter_app(str_from("/tmp/mela-text-build"), cfg, str_from("/tmp/mela-text-out"));
+}
+
+# v1.6.0 (ADR-0020): the decoders refuse text that is not UTF-8, so a bundle with
+# such text is not packed, and one whose manifest cannot be read is not published.
+fn test_bundle_texts() {
+    test_group("bundle-texts");
+    var NOW = 1000;
+    var l1 = str_from("caf\xe9");                    # Latin-1; UTF-8 has c3 a9
+    var u8 = str_from("caf\xc3\xa9");
+    var ctl = str_new("a\x00\t\n\"\\b", 7);          # the encoder escapes these
+
+    # the key pair of RFC 8032 section 7.1, test 1: its public key starts d75a980182b10ab7
+    var sk[64];
+    var pk[32];
+    var key_id = trust_keypair_from_seed(hex_decode("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60", 64), &sk, &pk);
+    var sbox = _t_text_sandbox(str_from("/data"), str_from("rw"), str_from("desktop"), str_from("*"));
+
+    # every text of the manifest, one at a time
+    var packed_bad = 0;
+    var packed_ok = 0;
+    var read_ok = 0;
+    var f = 1;
+    while (f <= 13) {
+        if (pipeline_package(_t_text_manifest(key_id, f, l1), sbox) != 0) { packed_bad = packed_bad + 1; }
+        var ub = pipeline_package(_t_text_manifest(key_id, f, u8), sbox);
+        var cb = pipeline_package(_t_text_manifest(key_id, f, ctl), sbox);
+        if (ub != 0) { packed_ok = packed_ok + 1; }
+        if (cb != 0) { packed_ok = packed_ok + 1; }
+        var um = pipeline_extract_manifest(ub);
+        var cm = pipeline_extract_manifest(cb);
+        if (um != 0) {
+            if (str_eq(mela_manifest_to_json(um), mela_manifest_to_json(_t_text_manifest(key_id, f, u8))) == 1) { read_ok = read_ok + 1; }
+        }
+        if (cm != 0) {
+            if (str_eq(mela_manifest_to_json(cm), mela_manifest_to_json(_t_text_manifest(key_id, f, ctl))) == 1) { read_ok = read_ok + 1; }
+        }
+        f = f + 1;
+    }
+    assert_eq(packed_bad, 0, "a manifest text that is not UTF-8: none of 13 packs");
+    assert_eq(packed_ok, 26, "the same texts in UTF-8, or with control characters: all pack");
+    assert_eq(read_ok, 26, "and are read back as they were");
+
+    # every text of the sandbox profile
+    var p = str_from("/data"); var a = str_from("rw"); var s = str_from("desktop"); var h = str_from("*");
+    var m = _t_text_manifest(key_id, 0, l1);
+    assert_eq(pipeline_package(m, _t_text_sandbox(l1, a, s, h)), 0, "sandbox path not UTF-8: not packed");
+    assert_eq(pipeline_package(m, _t_text_sandbox(p, l1, s, h)), 0, "sandbox access not UTF-8: not packed");
+    assert_eq(pipeline_package(m, _t_text_sandbox(p, a, l1, h)), 0, "sandbox seccomp mode not UTF-8: not packed");
+    assert_eq(pipeline_package(m, _t_text_sandbox(p, a, s, l1)), 0, "sandbox host not UTF-8: not packed");
+    var us = pipeline_extract_sandbox(pipeline_package(m, _t_text_sandbox(u8, u8, u8, u8)));
+    assert_neq(us, 0, "sandbox texts in UTF-8: disclosed");
+    if (us != 0) {
+        assert_eq(sbprofile_has_rule(us, u8, u8), 1, "sandbox texts in UTF-8: the same rule");
+        assert_eq(str_eq(sbprofile_seccomp_mode(us), u8), 1, "sandbox texts in UTF-8: the same mode");
+        assert_eq(str_eq(vec_get(nr_hosts(sbprofile_network(us)), 0), u8), 1, "sandbox texts in UTF-8: the same host");
+    }
+
+    # what no decoder takes for another reason
+    var nocat = mela_manifest_new(mk_agent(str_from("scanner"), str_from("Scans")),
+      publisher_new(str_from("Acme"), key_id, str_from("")), 0 - 1, str_from("2.1.0"));
+    assert_eq(pipeline_package(nocat, sbox), 0, "no such category: not packed");
+
+    # neither may be longer than the reader returns. A changelog, then a path, of
+    # 1000 bytes makes one the longer of the two; the limit is lowered to it.
+    var longt = alloc(1000);
+    memset(longt, 97, 1000);
+    var keep = AGPKG_BUF_MAXLEN;
+    var lm = _t_text_manifest(key_id, 8, str_new(longt, 1000));
+    AGPKG_BUF_MAXLEN = str_len(mela_manifest_to_json(lm));
+    var lb = pipeline_package(lm, sbox);
+    assert_neq(lb, 0, "manifest as long as the reader returns: packed");
+    assert_neq(pipeline_extract_manifest(lb), 0, "manifest as long as the reader returns: read back");
+    AGPKG_BUF_MAXLEN = AGPKG_BUF_MAXLEN - 1;
+    assert_eq(pipeline_package(lm, sbox), 0, "manifest one byte longer: not packed");
+    var ls = _t_text_sandbox(str_new(longt, 1000), a, s, h);
+    AGPKG_BUF_MAXLEN = str_len(sbprofile_to_json(ls));
+    var lsb = pipeline_package(m, ls);
+    assert_neq(lsb, 0, "sandbox as long as the reader returns: packed");
+    assert_neq(pipeline_extract_sandbox(lsb), 0, "sandbox as long as the reader returns: read back");
+    AGPKG_BUF_MAXLEN = AGPKG_BUF_MAXLEN - 1;
+    assert_eq(pipeline_package(m, ls), 0, "sandbox one byte longer: not packed");
+    AGPKG_BUF_MAXLEN = keep;
+
+    # publishing takes the entry's name, version and key_id from the manifest
+    var log = tlog_new();
+    var sig[64];
+    var good = pipeline_package(_t_text_manifest(key_id, 3, u8), sbox);
+    var e = pipeline_publish(log, good, &sk, &sig, NOW);
+    assert_neq(e, 0, "publish: logged");
+    if (e != 0) {
+        assert_eq(str_eq_cstr(log_package(e), "acme/scanner"), 1, "publish: under the package's name");
+        assert_eq(str_eq_cstr(log_version(e), "2.1.0"), 1, "publish: under its version");
+        assert_eq(str_eq_cstr(log_key_id(e), "d75a980182b10ab7"), 1, "publish: under its publisher's key_id");
+    }
+    assert_eq(trust_verify(str_data(good), str_len(good), &sig, 64, &pk), 1, "publish: signed");
+
+    # a bundle whose manifest cannot be read, from another packer or from v1.5.2
+    var badm = mela_manifest_to_json(_t_text_manifest(key_id, 3, l1));
+    assert_eq(_t_publish_refused(log, _t_one_entry("manifest.json", badm), &sk), 1, "publish: manifest not UTF-8: refused");
+    assert_eq(_t_publish_refused(log, _t_one_entry("sandbox.json", sbprofile_to_json(sbox)), &sk), 1,
+      "publish: no manifest: refused");
+    assert_eq(_t_publish_refused(log, str_from("garbage"), &sk), 1, "publish: not a bundle: refused");
+    assert_eq(_t_publish_refused(log, _t_with_tail(good, "\n", 1), &sk), 1, "publish: a newline after the gzip stream: refused");
+    assert_eq(_t_publish_refused(log, 0, &sk), 1, "publish: what pipeline_package refused: refused");
+    assert_eq(tlog_len(log), 1, "publish: only the readable bundle is in the log");
+    assert_neq(pipeline_publish(log, _t_with_tail(good, "\x00", 1), &sk, &sig, NOW), 0, "publish: a zero after it: logged");
+    assert_eq(tlog_verify_chain(log), 1, "publish: the chain holds");
+
+    # and the other calls that take a bundle take that 0 too
+    assert_eq(pipeline_extract_manifest(0), 0, "no bundle: no manifest");
+    assert_eq(pipeline_extract_sandbox(0), 0, "no bundle: no sandbox");
+    var kr = mela_keyring_new();
+    mela_keyring_add_key(kr, kv_new(key_id, NOW - 100, 0, 0, trust_hex_encode(&pk, 32)));
+    var reg = registry_in_memory();
+    assert_eq(pipeline_install(reg, kr, 0, &sig, 64, str_from(""), NOW), 0, "no bundle: no install");
+    var rc = registry_client_new(str_from("http://127.0.0.1:9"), str_from("/tmp/mela-text-cache"));
+    assert_eq(rc_publish_allowed(rc), 1, "no bundle: the client is online");
+    assert_eq(rc_publish(rc, 0, str_from("x"), str_from("t")), 0, "no bundle: no upload");
+    assert_eq(rc_publish_signed(rc, 0, str_from("x"), &sig, 64, str_from("t")), 0, "no bundle: no signed upload");
+
+    # pack_flutter_app, from the config: refused before anything is written
+    setup_build("/tmp/mela-text-build", "lib/libflutter_engine.so", 0, 1);
+    var tout = str_from("/tmp/mela-text-out");
+    if (is_dir(tout) == 1) { _rmtree(tout); }
+    f = 1;
+    while (f <= 5) {
+        assert_eq(_t_text_pack(f, l1), 0, "pack: a config text that is not UTF-8 is refused");
+        f = f + 1;
+    }
+    assert_eq(is_dir(tout), 0, "pack: nothing was written");
+    f = 1;
+    while (f <= 5) {
+        assert_neq(_t_text_pack(f, u8), 0, "pack: the same text in UTF-8 packs");
+        f = f + 1;
+    }
+    var ub2 = _t_read(_t_text_pack(4, u8));
+    var pm = pipeline_extract_manifest(ub2);
+    assert_neq(pm, 0, "pack: its manifest is read back");
+    if (pm != 0) { assert_eq(str_eq(man_description(pm), u8), 1, "pack: with the same description"); }
+    _rmtree(tout);
     return 0;
 }
 
@@ -4168,7 +4819,7 @@ fn test_fpackaging() {
 fn test_ratings_persist() {
     test_group("ratings-persist");
     var PATH = "/tmp/mela-test-ratings.json";
-    sys_unlink(str_data(str_from(PATH)));
+    xunlink(str_data(str_from(PATH)));
 
     # save + load roundtrip
     var st = mk_rstore();
@@ -4184,12 +4835,12 @@ fn test_ratings_persist() {
 
     # missing file -> empty store
     var EMPTY = "/tmp/mela-test-ratings-missing.json";
-    sys_unlink(str_data(str_from(EMPTY)));
+    xunlink(str_data(str_from(EMPTY)));
     assert_eq(rstore_total_count(rstore_load(str_from(EMPTY))), 0, "missing -> empty");
 
     # save empty store -> load empty
     var SE = "/tmp/mela-test-ratings-empty.json";
-    sys_unlink(str_data(str_from(SE)));
+    xunlink(str_data(str_from(SE)));
     rstore_save(rstore_new(), str_from(SE));
     assert_eq(rstore_total_count(rstore_load(str_from(SE))), 0, "empty store roundtrip");
 
@@ -4493,6 +5144,8 @@ fn main() {
     test_long_names();
     test_file_modes();
     test_install_limits();
+    test_streamed_bundles();
+    test_bundle_texts();
     test_confinement();
     test_keyring_provenance();
     test_key_continuity();
@@ -4505,4 +5158,5 @@ fn main() {
 }
 
 var exit_code = main();
-syscall(60, exit_code);
+if (exit_code != 0) { exit_code = 1; }     # the count of failures: 256 of them would exit 0
+syscall(SYS_EXIT, exit_code);

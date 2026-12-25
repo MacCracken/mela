@@ -4,6 +4,206 @@ All notable changes to Mela are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Performance claims must
 include benchmark numbers; breaking changes get a **Breaking** section with a migration note.
 
+## [1.6.0] - 2026-12-24
+
+**Large bundles, part two: bundles over 16 MiB pack and install, on cyrius 6.7.24**
+([ADR-0019](docs/adr/0019-streamed-bundles.md)). A bundle whose tar was over 16 MiB could not be
+packed, inspected or installed, because sankoch's gzip stopped there. sankoch now streams, so mela
+reads and packs a bundle in pieces, up to a tar of 512 MiB, and never holds the tar whole.
+
+**Gates:** 1551 passed / 0 failed (was 1358); fuzz 1 / 0; bench 1 / 0; coverage 91% (327/359).
+- The API surface is unchanged: 360 public fns.
+- The GNU tar cross-check and the live transport check pass.
+- `--agnos` / `--aarch64` build with no `src/` warnings.
+
+### Breaking — `dist/mela.cyr` needs cyrius 6.7.23
+
+The bundle calls sankoch 2.10's streaming decoder and includes the unicode modules of the newer
+stdlib. On cyrius 6.7.22 or older it does not compile. No public signature changed.
+
+**Migration:** move the consumer's `cyrius` pin to 6.7.23 or later (mela itself is on 6.7.24).
+agnostik stays at 2.0.0 or later.
+
+### Changed — bundles are streamed (ADR-0019)
+
+- **The ceiling is mela's own:**
+  - `AGPKG_UNPACKED_MAX` *(new)*, 512 MiB: the whole tar;
+  - `AGPKG_ENTRIES_MAX` *(new)*, 32,768: tar headers, the most a 16 MiB tar could hold;
+  - `AGPKG_BUF_MAXLEN`, still 16 MiB: now the largest single entry `agpkg_read_entry` returns, the
+    manifest included. It was the ceiling on the whole tar.
+  - `AGPKG_MAX_PACKAGE_SIZE` stays 100 MiB. `agpkg_inspect(path)` now reads files up to it; it
+    stopped at 16 MiB.
+- **Reading:** the tar goes through a 96 KiB ring. The whole archive is still validated, its CRC-32
+  and length included, before anything is written; it is then inflated a second time to extract it.
+- **Packing:** `pack_flutter_app` reads its files 64 KiB at a time. It refuses a bundle over the
+  installer's limits, and fails if a file changes size while it is packed.
+- **Unchanged:** the format, the signature, the digest, and mela's own rules for a malformed
+  archive. v1.5.2's reader, built with the same cyrius 6.7.24, and this one gave the same
+  verdicts, names, sizes and contents for 21,000 generated bundles, whole and damaged, and for one
+  in 23 of them the same extracted file.
+- **One more kind of bundle is refused:** one with exactly one byte after its gzip stream, unless
+  that byte is zero. A newline added to the file is enough. v1.5.2 ignored the byte. `gzip -d`
+  reads it as the start of another stream that is cut off, and since 2.10.0 sankoch does too.
+  Of 311,112 small bundles, whole, damaged or with bytes added, read by v1.5.2 as released and by
+  this version, 288 got another verdict. All 288 had that one byte after the stream. The rest were
+  refused by both, or gave the same entry names, manifest and total size.
+- **The bytes of a packed bundle differ** from those v1.5.2 makes from the same input, because the
+  compressor changed. The same input still gives the same bytes every time.
+- **CPU time before the signature check** is not bounded by the new ceiling. The archive is read
+  first, because the publisher's `key_id` is inside it. A bundle with a 100 MB engine takes 0.75 s
+  to read; a hostile one of 100 MiB, made of empty deflate blocks, took 104 s before mela could
+  refuse it (168 s in v1.5.2). A service that reads bundles from strangers has to limit the time
+  itself.
+- **Storage:** a bundle that used to be refused at 16 MiB may now extract to 512 MiB. The quota
+  (`registry_set_storage_quota`) is still checked on the extracted size before any write; it is off
+  by default.
+
+### Changed — stricter JSON, and only UTF-8 text is stored or packed (ADR-0020)
+
+cyrius 6.7.24's JSON parser refuses three things it took before, so every mela decoder does too, as
+serde did in the Rust original
+([ADR-0020](docs/adr/0020-stored-text-is-utf-8.md)):
+- a raw control character inside a string (a tab or a newline must be escaped);
+- text that is not UTF-8;
+- `-0` for an integer.
+
+One text that is not UTF-8 would therefore make a whole saved store unreadable. So it is refused on
+the way in:
+- `rstore_add_rating` returns 0;
+- `tlog_append` returns 0 and appends nothing (it always returned an entry before);
+- `registry_save_index` returns a negative error and leaves the file as it was, so
+  `registry_install` returns 0 and records nothing.
+
+**A bundle is not packed with text that could not be read back.** `pipeline_package` and
+`pack_flutter_app` now decode the manifest and the sandbox profile they have just encoded, and
+return 0 if that fails. Besides text that is not UTF-8, this refuses a `category` that does not
+exist, and a manifest or a profile over 16 MiB.
+
+**`pipeline_publish` returns 0 for a bundle whose manifest it cannot read,** and then signs and logs
+nothing. v1.5.2 logged one that it could not read as `unknown` 0.0.0 with an empty `key_id`, for good
+and as a success. With the stricter parser that would have been the entry for every manifest with
+such text, and for a bundle with one byte after its gzip stream.
+- **Check both for 0.** After a refused publish the signature buffer holds no signature.
+- Given a 0 as the bundle, `pipeline_publish`, `pipeline_install`, the two `pipeline_extract_*` calls
+  and the two `rc_publish*` calls now return 0. They crashed.
+
+**Before upgrading,** check that your index, ratings, log and key files are UTF-8. v1.5.2 could
+write such text, for example from a package description in Latin-1. A file that holds some is
+refused, not overwritten; convert it to UTF-8 and it opens. A bundle with such text in its manifest
+does not install any more: correct the text and pack it again. If only its sandbox profile holds
+some, it installs, but `pipeline_extract_sandbox` returns 0 for it.
+
+**The registry's root path has to be UTF-8 as well,** because the index records each package's
+install directory. Under a path that is not, v1.6.0 installs nothing, and does not open an index in
+which v1.5.2 recorded a package. Move such a registry to a UTF-8 path, and write the new path into
+each `install_dir` in `index.json`: uninstall removes the directory named there.
+
+### Changed — deps on the 6.7.24 line
+
+| dep | was | now |
+|---|---|---|
+| cyrius | 6.7.18 | **6.7.24** |
+| agnostik | 2.0.0 | **2.0.1** (git; no API change) |
+| sigil | 3.13.15 | **3.14.9** (stdlib) |
+| sankoch | 2.8.9 | **2.10.2** (stdlib) |
+| sandhi | 1.13.7 | **1.14.10** (stdlib) |
+
+- **Download and API deadlines** now also cover the DNS lookup and the TLS handshake (sandhi).
+- **`lib/`** is the full 6.7.24 stdlib plus agnostik 2.0.1's bundle, and `cyrius.lock` pins only
+  that commit. `cyrius deps --locked` passes.
+- **`dist/mela.deps`** adds `freelist` and `unicode`.
+- **The binary** is 2,956,232 B (was 3,624,280), and the build's warning about large static data
+  (172,944 B) is gone.
+
+### Performance
+
+v1.5.2 built with cyrius 6.7.18 against v1.6.0 built with 6.7.24, on one heavily loaded host in
+alternating runs. The first table gives the fastest window of eight runs each, the second the lowest
+CPU time and the highest memory peak of five.
+
+| hot path | v1.5.2 | v1.6.0 |
+|---|---:|---:|
+| `registry_get` | 138 ns | 84 ns |
+| `manifest_validate` | 362 ns | 257 ns |
+| `sha256_hash` | 1.43 µs | 0.67 µs |
+| `agpkg_inspect` | 124 µs | 47 µs |
+| `ed25519_verify` | 8.69 ms | 1.43 ms |
+
+| 15 MB Flutter engine | v1.5.2 | v1.6.0 |
+|---|---:|---:|
+| pack | 2.03 s, 36 MB | 0.66 s, 11 MB |
+| inspect | 0.63 s, 22 MB | 0.10 s, 11 MB |
+| extract | 0.63 s, 26 MB | 0.21 s, 11 MB |
+
+- **Most of the speed is the toolchain's.** With both sources built by 6.7.24, inflating twice makes
+  extraction slower: 0.22 s instead of 0.11 s.
+- **A 100 MB engine** (27 MB bundle) packs in 4.8 s of CPU at a peak of 29 MB of memory, and
+  extracts in 1.5 s at 28 MB.
+- More in [`docs/benchmarks-rust-v-cyrius.md`](docs/benchmarks-rust-v-cyrius.md).
+
+### Fixed
+
+- **The LICENSE notice** now says "version 3 of the License only", as the manifest and the README
+  always did.
+- **CI and release workflows** download the cyrius installer to a file, with retries, and then run
+  it. Piped into `sh`, a failed download went on without a toolchain.
+- **The test programs** end with `SYS_EXIT` instead of a literal 60, which is another call on
+  agnos. The suite's exit code is clamped, so 256 failures cannot read as success.
+
+### Verified
+
+- **New tests (193):**
+  - `streamed-bundles`: both ceilings on either side of the limit, for the reader and the packer;
+    a file size that changes while packing; damaged and cut-off gzip streams; bytes after the end of
+    the archive; bytes after the gzip stream, with gzip 1.15's own verdicts; memory running out; and
+    the packer's tar byte for byte.
+  - `install-limits`: a 17,000,001-byte entry installs byte-exact; a bundle without a manifest, or
+    with one over `AGPKG_BUF_MAXLEN`, is refused.
+  - `strict-decode`: raw control characters and text that is not UTF-8, on both sides of the rule.
+    `keyring-load`: a `-0`.
+  - `bundle-texts`: each of the 13 texts of a manifest and the 4 kinds of text in a sandbox profile,
+    in Latin-1 and in UTF-8; the length limit on either side; what publishing logs, and that a
+    refused publish leaves the log and the signature buffer as they were.
+  - `ratings`, `transparency-json`, `install-txn`: text that is not UTF-8 is refused by each store,
+    the index on disk still opens, and the same text in UTF-8 is read back.
+  - `pipeline`: under a root path that is not UTF-8 an install is refused, and its extracted files
+    are removed.
+- **Fuzz:** a new sweep puts eight values into every byte of a gzipped bundle and cuts it off at
+  every length. Each result is refused, or its manifest reads the same. `cyrius fuzz --poison` passes
+  too.
+- **GNU tar cross-check:** an 18,000,001-byte engine goes both ways.
+- **Mutations:** 74 applied to the new code and to the calls it relies on.
+  - 68 turn a test red, five of them only after a test was added for it: bytes after the archive
+    longer than one read, a bundle without a manifest, an extension entry of exactly 64 KiB, a
+    single byte after the gzip stream, and files left behind when the index cannot be saved.
+  - One, a buffer 512 bytes too small, shows only with the allocator's checks on
+    (`cyrius test -D CYRIUS_POISON`), where the suite passes.
+  - Five change no result and the checks stay as a second line: the step after each one fails on
+    the same error, or, for one, only a failure of the second inflate after a good first would
+    reach it.
+- **Other targets, run by hand:**
+  - aarch64 under qemu-user: 1551 / 0.
+  - agnos under mirshi, which runs agnos programs on a Linux kernel: 1548 / 0 and 2 skipped (agnos
+    has no `chmod`), and the live transport check passes. The suite now uses the portable file calls
+    that this needs.
+
+### Docs
+
+- **ADR-0019** and **ADR-0020** are new; ADR-0014 and ADR-0012 point to ADR-0019, and ADR-0009 to
+  ADR-0020. The ADR index now also says what changed later in 0003, 0004, 0005, 0006, 0013 and 0014.
+- **The threat model:** the decompression-bomb row, the read-before-signature gap and the memory gap
+  give the new limits. It now also says that `pipeline_install` does not read the sandbox profile: a
+  bundle without one, or with one that does not decode, installs, as it always did.
+- **The roadmap:** the "blocked upstream" section is closed, with what is left of it. New items are
+  large `.ark` downloads, asked by ark; the CPU time of an unsigned bundle; stores over 1 MiB, which
+  are written but not read back; and whether an install needs a readable sandbox profile. The last
+  three are old, and not changed here. Targets beyond x86_64 Linux move to v1.7.0.
+- **The publish-and-install example** uses the names the API has had since v0.9.3
+  (`mela_keyring_new`, `mela_keyring_add_key`, `mela_manifest_new`, `mela_registry_new`), and no
+  longer calls the HTTP transport deferred: it has been real since v0.9.2.
+- **Also updated:** the API reference, benchmarks, parity table (two rows), audit status, README and
+  state.md, which still had ark on mela 0.9.5. ark 1.5.4 is on 1.5.2.
+
 ## [1.5.2] - 2026-10-28
 
 **The two remaining trust follow-ups.**

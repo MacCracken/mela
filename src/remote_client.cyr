@@ -18,7 +18,7 @@ var REQUEST_TIMEOUT_SECS  = 30;
 var DOWNLOAD_TIMEOUT_SECS  = 300;
 var RC_MAX_HOPS           = 10;          # reqwest's default redirect limit
 var RC_DOWNLOAD_MAX_BYTES = 104857600;   # 100 MiB: Rust MAX_PACKAGE_SIZE
-var MELA_VERSION          = "1.5.2";     # == VERSION; pinned by a test (User-Agent)
+var MELA_VERSION          = "1.6.0";     # == VERSION; pinned by a test (User-Agent)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -675,6 +675,7 @@ fn _rc_publish_metadata(bundle_name: Str, sha: Str, size, sig, sig_len): Str {
 
 fn _rc_publish(c, bundle: Str, bundle_name: Str, sig, sig_len, api_token: Str): i64 {
     if (client_is_offline(c) == 1) { return 0; }
+    if (bundle == 0) { return 0; }                  # what pipeline_package refused (ADR-0020)
     var sha = trust_hash_data(str_data(bundle), str_len(bundle));
     var meta = _rc_publish_metadata(bundle_name, sha, str_len(bundle), sig, sig_len);
     var h = _rc_headers();
@@ -698,8 +699,8 @@ fn _rc_publish(c, bundle: Str, bundle_name: Str, sig, sig_len, api_token: Str): 
 # publish — UPLOAD the bundle: POST it to {base}/v1/packages/publish over the real
 # sandhi transport with a Bearer token, SHA-256 / name headers and
 # X-Package-Metadata, then parse the registry's PublishResponse. Returns the
-# PublishResponse, or 0 (offline, transport/non-2xx, timeout, or unparseable
-# body). Mirrors Rust `publish` without a signature sidecar.
+# PublishResponse, or 0 (no bundle, offline, transport/non-2xx, timeout, or
+# unparseable body). Mirrors Rust `publish` without a signature sidecar.
 fn rc_publish(c, bundle: Str, bundle_name: Str, api_token: Str): i64 {
     return _rc_publish(c, bundle, bundle_name, 0, 0, api_token);
 }

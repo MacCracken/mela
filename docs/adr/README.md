@@ -27,17 +27,20 @@ Decisions about mela — what we chose, the context, and the consequences we acc
   `Version` struct can't be empty/invalid), so `validate()` keeps the oracle's version checks.
 - [0003 — Trust: epoch-i64 time, explicit `now`, deferred keyring load](0003-trust-time-and-deferred-keyring-load.md) —
   *Accepted* · key validity windows use `i64` epochs (not chrono); `get_current_key` takes an
-  explicit `now` for deterministic trust; the disk `load()` defers to the fs milestone.
+  explicit `now` for deterministic trust; the disk `load()` defers to the fs milestone. *(v0.9.4:
+  `keyring_load_dir` loads from disk.)*
 - [0004 — Transparency log timestamp is an i64 epoch](0004-transparency-timestamp-epoch.md) —
   *Accepted* · `LogEntry.timestamp` is an explicit `i64` epoch (not chrono), hashed as its
   decimal form and serialized as a JSON int; the chain stays self-consistent + tamper-evident.
+  *(v1.4.0: new entries hash it as 8 bytes in the v2 preimage of 0015.)*
 - [0005 — Registry on-disk index format + tarball-extraction deferral](0005-registry-index-format-and-tarball-deferral.md) —
   *Accepted* · `index.json` is a name→record JSON object (manifest nested via the ADR-0001 codec);
   install operates on an already-extracted manifest, with gzip/tar extraction deferred to v0.8.0
-  (`sankoch`).
+  (`sankoch`). *(v0.9.2: `pipeline_install` extracts the bundle.)*
 - [0006 — Remote client HTTP/TLS transport is a deferred seam](0006-remote-client-transport-seam.md) —
-  *Accepted* · URL building, response-type JSON codec, offline guards, and response cache port now;
-  the live `sandhi`/`tls` transport (`_rc_http_get`) defers to the v0.9.0 end-to-end wiring.
+  *Superseded by the v0.9.2 implementation* · URL building, response-type JSON codec, offline
+  guards, and response cache port now; the live `sandhi`/`tls` transport (`_rc_http_get`) defers to
+  the v0.9.0 end-to-end wiring. *(v0.9.2: it is real, over `sandhi`.)*
 - [0007 — Ratings f64 averages, i64 timestamps; Landlock/Network rule types](0007-ratings-f64-and-sandbox-rule-types.md) —
   *Accepted* · `average_score` uses real f64 builtins (store persists integer scores, recomputes
   stats); `created_at` is an i64 epoch; `LandlockRule`/`NetworkRule` defined in `sandbox_profiles`
@@ -65,11 +68,14 @@ Decisions about mela — what we chose, the context, and the consequences we acc
   files refused; Unicode lowercasing and filename sanitizing as Rust; semver overflow, scale-factor
   text, validation messages and `installed_size` matched; normalized archive metadata, compact JSON
   and stricter path containment kept; file modes (v1.2.0) and the hash preimage (v1.3.0) deferred.
+  *(v1.3.0: 0014 decides the file modes. v1.4.0: 0015 changes the hash preimage and refuses
+  symlinks inside the destination.)*
 - [0014 — Large bundles, part one: long names, file modes and size limits](0014-large-bundles-names-modes-limits.md) —
   *Accepted (v1.3.0)* · the reader takes the ustar prefix, GNU `L` and PAX `path` (the writer uses
   the prefix, to 256 bytes); files extract 0755 or 0644 by the owner-execute bit; a 100 MiB bundle
   cap and the quota on both sizes, before any write; a 16 MiB ceiling (sankoch's) and one inflate
-  per install. Streaming waits on sankoch.
+  per install. Streaming waits on sankoch. *(v1.6.0: amended by 0019. The tar is streamed, up to
+  512 MiB, and an install to disk inflates the bundle twice.)*
 - [0015 — Confined extraction and transparency hash v2](0015-confined-extraction-and-transparency-hash-v2.md) —
   *Accepted (v1.4.0)* · extraction walks the install dir with `openat` + `O_NOFOLLOW`, fails on any
   symlink and never writes into an existing inode (agnos: path checks); new log entries hash with an
@@ -87,3 +93,14 @@ Decisions about mela — what we chose, the context, and the consequences we acc
   *Accepted (v1.5.2)* · the log signs checkpoints of its hash-chain head; a client moves only to a
   checkpoint a consistency proof shows extends its last one, with k witness cosignatures if it
   asks; truncation, rollback and forks are refused, and two signed heads of one size are evidence.
+- [0019 — Large bundles, part two: streamed bundles under mela's own ceiling](0019-streamed-bundles.md) —
+  *Accepted (v1.6.0)* · the tar is inflated through a 96 KiB ring and never held whole, validated to
+  its last byte and then inflated again to extract; mela's own limits are 512 MiB of tar and 32,768
+  headers; the packer reads its files in pieces; one entry comes back in memory up to 16 MiB; one
+  byte that is not zero after the gzip stream is refused, as `gzip -d` refuses it.
+- [0020 — Text that mela stores or packs is UTF-8](0020-stored-text-is-utf-8.md) —
+  *Accepted (v1.6.0)* · cyrius 6.7.24's JSON parser refuses text that is not UTF-8, so a rating, an
+  index record or a log entry with such text is refused when it is added, and cannot make the whole
+  store unreadable. A registry's root path has to be UTF-8 too. A bundle is not packed if its
+  manifest or sandbox profile could not be read back, and `pipeline_publish` refuses one whose
+  manifest it cannot read instead of logging it as `unknown`.

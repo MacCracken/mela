@@ -46,7 +46,7 @@ since size *n*?".
 
 ```cyrius
 var ORIGIN = str_from("market.example.org/log");
-var e = pipeline_publish(log, bundle, publisher_sk, &sig, now);    # appends an entry
+var e = pipeline_publish(log, bundle, publisher_sk, &sig, now);    # appends an entry; 0 if the manifest is unreadable
 var cp = tlog_checkpoint(log, ORIGIN, log_sk, now);                 # 0 if the chain is broken
 
 # a client or witness that last saw n entries:

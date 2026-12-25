@@ -8,6 +8,8 @@
 #      every entry matches the source and mela's own reader byte for byte.
 #   2. GNU tar builds gnu, ustar and pax archives; mela lists and reads them, and
 #      every regular file matches the source byte for byte.
+#   3. both ways again with an 18 MB file: a tar over the 16 MiB that was the
+#      ceiling before v1.6.0 is streamed (ADR-0019).
 # Both directions include names over 100 bytes (the ustar prefix, GNU L and PAX
 # path records) and check file modes: 0755 for an executable, else 0644
 # (ADR-0014).
@@ -142,4 +144,20 @@ for fmt in gnu ustar pax; do
   [ "$(stat -c %a "$GX/manifest.json")" = 644 ] || fail "GNU $fmt: manifest.json did not extract as 0644"
 done
 
-echo "tar-crosscheck: ok (mela -> GNU tar: 8 entries byte-exact, a 162-byte name, modes; GNU tar gnu/ustar/pax -> mela: byte-exact, names to 300 bytes, modes)"
+# --- 3. a tar over 16 MiB, both ways (ADR-0019) -----------------------------
+BIG="$T/big-build"
+mkdir -p "$BIG/lib" "$BIG/flutter_assets"
+printf '{}' > "$BIG/flutter_assets/AssetManifest.json"
+seq 1 2500000 > "$T/seq"
+head -c 18000001 "$T/seq" > "$BIG/lib/libflutter_linux_gtk.so"     # not a whole number of blocks
+[ "$(stat -c %s "$BIG/lib/libflutter_linux_gtk.so")" = 18000001 ] || fail "the big fixture is short"
+big="$("$H" pack "$BIG" "$T/big-out")" || fail "mela could not pack an 18 MB engine"
+gzip -t "$big" || fail "gzip -t rejects mela's big bundle"
+mkdir -p "$T/big-gnu"
+tar -xzf "$big" -C "$T/big-gnu" || fail "GNU tar cannot extract mela's big bundle"
+cmp "$BIG/lib/libflutter_linux_gtk.so" "$T/big-gnu/bin/flutter_engine.so" || fail "the big engine differs after GNU extract"
+tar --format=pax -czf "$T/big-pax.tgz" -C "$T/big-gnu" manifest.json bin
+[ "$("$H" extract "$T/big-pax.tgz" "$T/big-mela")" = 2 ] || fail "mela did not extract GNU tar's big archive"
+cmp "$BIG/lib/libflutter_linux_gtk.so" "$T/big-mela/bin/flutter_engine.so" || fail "the big engine differs after mela's extract"
+
+echo "tar-crosscheck: ok (mela -> GNU tar: 8 entries byte-exact, a 162-byte name, modes; GNU tar gnu/ustar/pax -> mela: byte-exact, names to 300 bytes, modes; an 18 MB file both ways)"

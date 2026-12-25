@@ -47,18 +47,25 @@ fn _xc_list(bundle) {
     return 0;
 }
 
+# The whole file at cstring `path` as a Str, or 0.
+fn _xc_read(path): i64 {
+    var n = 0;
+    var b = file_read_whole_max(path, AGPKG_MAX_PACKAGE_SIZE, &n);
+    if (b == 0) { return 0; }
+    return str_new(b, n);
+}
+
 fn _xc_get(bundle, name, out) {
-    var buf = alloc(AGPKG_BUF_MAXLEN);
-    var n = file_read_all(bundle, buf, AGPKG_BUF_MAXLEN);
-    if (n <= 0) { return 1; }
-    var body = agpkg_read_entry(buf, n, str_from(name));
+    var fb = _xc_read(bundle);
+    if (fb == 0) { return 1; }
+    var body = agpkg_read_entry(str_data(fb), str_len(fb), str_from(name));
     if (body == 0) { return 1; }
     if (file_write_all(out, str_data(body), str_len(body)) < 0) { return 1; }
     return 0;
 }
 
 fn _xc_extract(bundle, dir) {
-    var fb = _read_file(str_from(bundle));
+    var fb = _xc_read(bundle);
     if (fb == 0) { return 1; }
     var n = agpkg_extract_to_dir(str_data(fb), str_len(fb), str_from(dir));
     if (n < 0) { return 1; }
@@ -84,4 +91,4 @@ fn main() {
 }
 
 var r = main();
-syscall(60, r);
+syscall(SYS_EXIT, r);

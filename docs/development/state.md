@@ -5,6 +5,24 @@
 
 ## Version
 
+**1.6.0** — Large bundles, part two, on cyrius 6.7.24 (2026-12-24, ADR-0019, ADR-0020).
+- **Bundles are streamed both ways.** A tar of up to 512 MiB (`AGPKG_UNPACKED_MAX`) packs and
+  installs; it was 16 MiB. The tar is never held whole: it is inflated once to validate it, then
+  again to extract it. At most 32,768 headers (`AGPKG_ENTRIES_MAX`).
+- **cyrius 6.7.24:** sigil 3.14.9, sankoch 2.10.2, sandhi 1.14.10 and bayan 1.11.7 from the stdlib;
+  agnostik 2.0.1.
+- **Stricter text (ADR-0020):** its JSON parser refuses raw control characters, text that is not
+  UTF-8, and `-0` for an integer. A rating, an index record or a log entry whose text is not UTF-8
+  is refused when it is added, so it cannot make the whole store unreadable. The index records each
+  install directory, so a registry's root path has to be UTF-8 too. A bundle is packed only if its
+  manifest and sandbox profile can be read back, and `pipeline_publish` refuses one whose manifest
+  it cannot read; it used to log such a bundle as `unknown`.
+- **One more kind of bundle is refused:** one with a single byte that is not zero after its gzip
+  stream (sankoch 2.10, as `gzip -d`).
+- **Beyond x86_64 Linux:** the suite passes as aarch64 under qemu-user, and as an agnos program
+  under mirshi (run by hand, not in CI).
+- 1551/1551; 360 public fns; coverage 91% (327/359).
+
 **1.5.2** — The two remaining trust follow-ups (2026-10-28).
 - **A key counts only under the `key_id` it derives (ADR-0017).** `keyring_load_dir` skips a key
   file with a mismatched entry. Gate 1, succession and checkpoint signatures pass over such an
@@ -42,7 +60,8 @@ transitive), or a key the operator approved for that one install (`registry_allo
 ustar prefix, GNU `L` and PAX `path`, and the writer uses the prefix to 256 bytes. Files extract
 0755 or 0644 by the owner-execute bit, and the packer keeps a source's execute bit. A 100 MiB
 bundle cap is checked first; the quota is checked on both sizes before any write; the ceiling is
-16 MiB (sankoch's gzip limit; was 8); install inflates once. Streaming waits on sankoch (filed).
+16 MiB (sankoch's gzip limit; was 8); install inflates once. Streaming waited on sankoch, and
+came in v1.6.0.
 1075/1075; coverage 89% (296/332).
 
 **1.2.0** — cyrius 6.7.18 (2026-10-28). agnostik 2.0.0 (its accessor rename: two calls in
@@ -109,7 +128,7 @@ remain.** 6208 lines of Rust preserved at `rust-old/` (retired after v1.0, once 
 
 ## Toolchain
 
-- **Cyrius pin**: `6.7.18` (in `cyrius.cyml [package].cyrius`). `lib/` is the full 6.7.18 stdlib
+- **Cyrius pin**: `6.7.24` (in `cyrius.cyml [package].cyrius`). `lib/` is the full 6.7.24 stdlib
   snapshot (`cyrius lib sync --full`) plus the agnostik bundle; `cyrius deps --locked` passes.
 
 ## Source
@@ -148,12 +167,13 @@ remain.** 6208 lines of Rust preserved at `rust-old/` (retired after v1.0, once 
     hand-rolled ustar, ADR-0008). The reader is a cursor (`_tar_cur_next`) that reads the ustar
     prefix, GNU `L` and PAX records; extraction validates the whole archive, then writes each file
     0755 or 0644 (ADR-0014), confined below the destination with `openat` + `O_NOFOLLOW`
-    (ADR-0015).
+    (ADR-0015). Since v1.6.0 the cursor pulls from the gzip stream and the packer writes into one
+    (ADR-0019).
   - `src/pipeline.cyr` — **end-to-end flow**: `pipeline_package` / `pipeline_publish` (sign +
     transparency log) / `pipeline_install` enforcing **both trust gates** (signature + digest),
     then **extracting the bundle to disk** under the install dir (ADR-0009, ADR-0005).
     `agpkg_extract_to_dir` / `agpkg_read_entry` do the on-disk unpack. Since v1.3.0 it refuses a
-    bundle over 100 MiB first, checks the quota on both sizes before any write, and inflates once.
+    bundle over 100 MiB first and checks the quota on both sizes before any write.
     Since v1.5.1 an upgrade must keep its publisher key (ADR-0016).
   - `src/transparency.cyr` — the hash-chained log, and since v1.5.2 signed checkpoints, witness
     cosignatures and consistency proofs (`tlog_checkpoint`, `ckpt_advance`, ADR-0018).
@@ -164,10 +184,12 @@ remain.** 6208 lines of Rust preserved at `rust-old/` (retired after v1.0, once 
 
 ## Tests
 
-**1358/1358** tests green (`tests/mela.tcyr` — groups across the 9 modules, plus `pipeline`
+**1551/1551** tests green (`tests/mela.tcyr` — groups across the 9 modules, plus `pipeline`
 (end-to-end), `hardening` (zip-slip), `tar-reader` (v1.1.1: checksum, strict octal, bounds,
 duplicate names, the D1 crash input), `install-txn` (v1.1.3: fail-closed index, save rollback), `strict-decode` (v1.1.5: serde rules,
-Unicode), `long-names` / `file-modes` / `install-limits` (v1.3.0, ADR-0014), `confinement` /
+Unicode), `long-names` / `file-modes` / `install-limits` (v1.3.0, ADR-0014), `streamed-bundles` (v1.6.0,
+ADR-0019: the limits, damaged and cut streams, bytes after the stream, the packer's bytes), `bundle-texts`
+(v1.6.0, ADR-0020: what is not packed and not published), `confinement` /
 `transparency-v2` / `keyring-provenance` (v1.4.0, ADR-0015), `key-continuity` (v1.5.1,
 ADR-0016), `key-id-derivation` (v1.5.2, ADR-0017), `log-checkpoints` / `checkpoint-guide` (v1.5.2,
 ADR-0018), `transport` (HTTP logic),
@@ -179,8 +201,9 @@ gone after uninstall)). `trust` has SHA-256 + RFC 8032 Ed25519 KAT vectors; `reg
 package→sign→log→verify→install and rejects tampered / digest-mismatch / untrusted / wrong-key.
 Fuzz harness at `tests/mela.fcyr` covers every external-data parser (survive arbitrary bytes),
 including a byte sweep over an archive with a PAX record, a GNU `L` entry and a ustar prefix
-(v1.3.0), and one over a cosigned checkpoint's JSON that also checks no changed checkpoint still
-verifies (v1.5.2).
+(v1.3.0), one over a cosigned checkpoint's JSON that also checks no changed checkpoint still
+verifies (v1.5.2), and one over a gzipped bundle: with any byte changed or the end cut off it is
+refused, or it still reads the same (v1.6.0).
 Benchmarks at [`tests/mela.bcyr`](../../tests/mela.bcyr) (`cyrius bench`) /
 [`docs/benchmarks-rust-v-cyrius.md`](../benchmarks-rust-v-cyrius.md). `cyrius test` is the gate.
 
@@ -194,41 +217,45 @@ Direct (declared in `cyrius.cyml`):
   fnptr, trait, bayan (JSON codec), chrono, fs, freelist, slice, process, sakshi, ct, keccak,
   thread, thread_local, random, net, async, atomic, mmap, dynlib, fdlopen, regression,
   http, tls, ws, plus the folded stdlib bundles:
-  - **sigil** (3.13.15) — Ed25519 + SHA-256 + hex (trust gate).
-  - **sankoch** (2.8.9) — gzip/deflate/lz4 (the `.agnos-agent` packer; tar is hand-rolled
-    ustar, ADR-0008). Its gzip output ceiling (16 MiB) is mela's decompressed ceiling until it can
-    stream gzip (ADR-0014; filed in sankoch's `docs/development/issues/`).
-  - **sandhi** (1.13.7) — HTTP/HTTPS client (DNS resolver + TLS) backing the `remote_client`
+  - **sigil** (3.14.9) — Ed25519 + SHA-256 + hex (trust gate).
+  - **sankoch** (2.10.2) — gzip/deflate/lz4 (the `.agnos-agent` packer; tar is hand-rolled
+    ustar, ADR-0008). mela reads through its streaming decoder and packs through its streaming
+    encoder (ADR-0019).
+  - **sandhi** (1.14.10) — HTTP/HTTPS client (DNS resolver + TLS) backing the `remote_client`
     transport (ADR-0006).
-- **agnostik** (`dist/agnostik.cyr`, tag 2.0.0) — shared-types crate; supplies the `AgentManifest`
-  (2.x accessor names, `AgentManifest_<field>`). A consumer of `dist/mela.cyr` needs agnostik ≥ 2.0.0.
+- **agnostik** (`dist/agnostik.cyr`, tag 2.0.1) — shared-types crate; supplies the `AgentManifest`
+  (2.x accessor names, `AgentManifest_<field>`). A consumer of `dist/mela.cyr` needs agnostik ≥ 2.0.0 and,
+  since v1.6.0, cyrius ≥ 6.7.23.
 - `dist/mela.deps` (consumer-facing sidecar) lists the stdlib leaves the bundle needs:
-  thread_local, sigil, fs, sandhi, sankoch, syscalls (v1.3.0: `sys_fchmod`, `STAT_MODE`).
-  unicode comes in through sigil → bayan.
+  thread_local, unicode, sigil, fs, sandhi, sankoch, freelist (v1.6.0), syscalls (v1.3.0:
+  `sys_fchmod`, `STAT_MODE`). unicode came in through sigil → bayan with cyrius 6.7.18; 6.7.24's
+  sigil and bayan include neither, so the sidecar names it.
 
 ## Consumers
 
-- **ark** — first downstream consumer (package pull), **GREEN against mela 0.9.5** (the v1.0
-  consumer gate is **met**). ark declares `[deps.mela] tag = "0.9.5" modules = ["dist/mela.cyr"]`,
-  vendors the matching 0.9.5 bundle (`lib/mela.cyr`, 4159 lines), and calls
-  `mela_fetch_artifact(client, name, version, cache_path)` + `registry_client_new` +
-  `sanitize_filename` from `src/marketplace.cyr` — replacing ark's hand-rolled HTTP/download with
-  mela's transport + download guards. ark builds clean with **263 tests green**
-  (`test_marketplace` exercises the integration end-to-end). Division of labor: mela validates
-  name/version + builds URLs + fetches via its client; ark's native installer materializes the
-  `.ark`. (daimon was the alternative consumer — not needed now that ark is green.)
+- **ark** — first downstream consumer (package pull). ark 1.5.4 declares
+  `[deps.mela] tag = "1.5.2" modules = ["dist/mela.cyr"]` on cyrius 6.7.18 and vendors that bundle
+  unchanged; its suite passes with it (753/753). Moving to mela 1.6.0 also needs cyrius 6.7.23 or
+  later.
+  - `src/marketplace.cyr` calls `registry_client_new` + `mela_fetch_artifact` to download,
+    `sanitize_filename` for the cache path, and `manifest_from_json` for the latest version;
+    `src/ark_package.cyr` can take its trusted signer keys from a mela keyring directory.
+  - Division of labor: mela validates name/version + builds URLs + fetches via its client; ark's
+    native installer materializes the `.ark`.
+  - The v1.0 consumer gate was met with mela 0.9.5 (2026-06-18, 263 ark tests). daimon was the
+    alternative consumer, and was not needed for it.
 
 ## Next
 
 See [`roadmap.md`](roadmap.md). **v1.1.x is complete**: the 2026-10-14 parity audit's twelve
 defects are fixed, 202 of the Rust original's 204 tests are covered (2 N/A), every divergence is
 decided (ADR-0013) and `rust-old/` is retired. CI runs test, fuzz, bench, an 88% coverage floor
-(324/359 at v1.5.2), the API-surface snapshot (v1.5.0), the GNU tar cross-check and a live
+(327/359 at v1.6.0), the API-surface snapshot (v1.5.0), the GNU tar cross-check and a live
 transport check.
 
-**v1.3.0** shipped Large bundles, part one; part two (streaming, and bundles over 16 MiB) is
-blocked on sankoch. **v1.4.0** shipped the hardening residuals; its three trust follow-ups are
+**v1.3.0** shipped Large bundles, part one, and **v1.6.0** part two (streaming, and bundles over
+16 MiB). **v1.4.0** shipped the hardening residuals; its three trust follow-ups are
 done: key continuity on upgrade (v1.5.1), and the `key_id` check and log checkpoints (v1.5.2).
 
 **v1.5.0** shipped API and build hygiene. The **v1.x** backlog after it maps aarch64 and agnos
-runtime (v1.6.0), and the unscheduled features (discovery, paid distribution).
+runtime (v1.7.0), and the unscheduled features (discovery, paid distribution).

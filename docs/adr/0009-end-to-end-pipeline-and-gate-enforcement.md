@@ -24,6 +24,8 @@ gates at install.**
   bundle (the publish/distribute artifact).
 - `pipeline_publish(tlog, bundle, sk, sig_out, now)` → Ed25519-signs the bundle
   (`trust`) and appends a `transparency` log entry (content + signature hashes).
+  *Update (v1.6.0, [ADR-0020](0020-stored-text-is-utf-8.md)):* both return 0 when the manifest cannot
+  be read back, and `pipeline_package` also for a sandbox profile that cannot.
 - `pipeline_extract_manifest` / `pipeline_extract_sandbox` pull those entries
   back out via the v0.8.0 ustar reader — closing the ADR-0005 gap.
 - `pipeline_install(reg, keyring, bundle, sig, sig_len, expected_hash, now)`

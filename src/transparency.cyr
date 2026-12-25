@@ -185,10 +185,17 @@ fn tlog_new(): i64 { return vec_new(); }
 
 # append() — add an entry: sequence = current len, previous_hash = last entry's
 # entry_hash (or ""), entry_hash = compute_hash under hash v2 (ADR-0015), also
-# after v1 entries. Returns the new entry. Takes an explicit `timestamp` (Rust
-# used Utc::now()) — ADR-0004. Mirrors Rust `append`.
+# after v1 entries. Returns the new entry, or 0 with nothing appended if any text
+# is not UTF-8: tlog_from_json would then refuse the whole log (ADR-0020). Takes
+# an explicit `timestamp` (Rust used Utc::now()) — ADR-0004. Mirrors Rust
+# `append`.
 fn tlog_append(log, package: Str, version: Str, key_id: Str,
   content_hash: Str, signature_hash: Str, timestamp): i64 {
+    if (_utf8_ok(package) == 0) { return 0; }
+    if (_utf8_ok(version) == 0) { return 0; }
+    if (_utf8_ok(key_id) == 0) { return 0; }
+    if (_utf8_ok(content_hash) == 0) { return 0; }
+    if (_utf8_ok(signature_hash) == 0) { return 0; }
     var seq = vec_len(log);
     var prev = str_from("");
     if (seq > 0) { prev = log_entry_hash(vec_get(log, seq - 1)); }

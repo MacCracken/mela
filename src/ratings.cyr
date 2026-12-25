@@ -118,7 +118,9 @@ fn filter_matches(f, rating): i64 {
 fn rstore_new(): i64 { return map_new_str(); }
 
 # add_rating — validate + dedup-insert (latest wins). Returns the Rating, or 0 on
-# a validation failure (empty agent/package, score out of 1..5, review too long).
+# a validation failure (empty agent/package, score out of 1..5, review too long,
+# text that is not UTF-8). One rating with such text would make the saved store
+# unreadable (ADR-0020).
 # Takes an explicit created_at (Rust used Utc::now()). Mirrors Rust `add_rating`.
 fn rstore_add_rating(store, agent_id: Str, package_name: Str, score, has_review,
   review: Str, version_reviewed: Str, created_at): i64 {
@@ -128,7 +130,11 @@ fn rstore_add_rating(store, agent_id: Str, package_name: Str, score, has_review,
     if (score > MAX_SCORE) { return 0; }
     if (has_review == 1) {
         if (str_len(review) > MAX_REVIEW_LENGTH) { return 0; }
+        if (_utf8_ok(review) == 0) { return 0; }
     }
+    if (_utf8_ok(agent_id) == 0) { return 0; }
+    if (_utf8_ok(package_name) == 0) { return 0; }
+    if (_utf8_ok(version_reviewed) == 0) { return 0; }
     var rating = rating_new(agent_id, package_name, score, has_review, review,
       created_at, version_reviewed);
     var pkg_map = map_get(store, package_name);

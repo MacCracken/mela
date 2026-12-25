@@ -12,6 +12,11 @@
 # Helpers
 # ---------------------------------------------------------------------------
 
+# 1 if `s` is UTF-8, else 0. A Rust String always is; a Str is any bytes. The
+# JSON decoders refuse text that is not (bayan's rule), so text is checked with
+# this before it goes into a store that has to be read back (ADR-0020).
+fn _utf8_ok(s: Str): i64 { return unicode_utf8_valid(str_data(s), str_len(s)); }
+
 # Index of the first '-' in [data, data+n), or n if none. Mirrors the
 # `splitn(2, '-')` split point in the Rust is_valid_semver.
 fn semver_version_part_len(data, n): i64 {
